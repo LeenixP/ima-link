@@ -1,0 +1,248 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, parse } from "node:path";
+import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+
+const legacy = "2025-11-25";
+const modern = "2026-07-28";
+const clientInfo = { name: "ima-link-smoke", version: "1.0.0" };
+const temp = fileURLToPath(new URL("../.tmp/protocol/", import.meta.url));
+const preload = new URL("../test/protocol-fetch.mjs", import.meta.url).href;
+const credentials = {
+  IMA_OPENAPI_CLIENTID: "synthetic-client-stdio",
+  IMA_OPENAPI_APIKEY: "synthetic-key-stdio",
+};
+const reads = [
+  "ima_list_notebooks", "ima_list_notes", "ima_search_notes", "ima_get_note",
+  "ima_search_knowledge_bases", "ima_get_knowledge_bases", "ima_list_addable_bases",
+  "ima_list_knowledge", "ima_search_knowledge", "ima_get_media_info", "ima_read_knowledge_note",
+];
+const writes = {
+  ima_create_note: { content: "测试" },
+  ima_append_note: { note_id: "read", content: "测试" },
+  ima_add_note_to_knowledge: { note_id: "read", title: "测试", knowledge_base_id: "outside" },
+};
+
+function checkTools({ tools }, writable) {
+  checkSafe(JSON.stringify(tools));
+  const expected = writable ? [...reads, ...Object.keys(writes)] : [...reads];
+  assert.deepEqual(tools.map(t => t.name).sort(), expected.sort());
+  for (const tool of tools) {
+    assert.equal(tool.annotations?.readOnlyHint, reads.includes(tool.name), tool.name);
+    assert.equal(tool.inputSchema.type, "object", tool.name);
+    assert.ok(tool.description?.trim(), tool.name);
+  }
+}
+
+function checkSafe(text) {
+  for (const value of [...Object.values(credentials), "private-upstream-message"]) {
+    assert.ok(!text.includes(value), "输出泄露合成凭证或上游错误原文");
+  }
+}
+
+function checkResult(result, code) {
+  checkSafe(JSON.stringify(result));
+  assert.ok(result.content.some(c => c.type === "text" && c.text.trim()));
+  assert.equal(result.isError ?? false, !!code);
+  assert.equal(result.structuredContent.error?.code, code);
+  return result.structuredContent;
+}
+
+async function isolated(bin, config, run) {
+  mkdirSync(temp, { recursive: true });
+  const cwd = mkdtempSync(join(temp, "stdio "));
+  const env = {
+    USER: "smoke", LOGNAME: "smoke", USERNAME: "smoke",
+    PATH: dirname(process.execPath), HOME: cwd, USERPROFILE: cwd, APPDATA: cwd, LOCALAPPDATA: cwd,
+    TMP: cwd, TEMP: cwd, TMPDIR: cwd, XDG_CONFIG_HOME: cwd, XDG_CACHE_HOME: cwd,
+    NPM_CONFIG_USERCONFIG: join(cwd, "user.npmrc"), NPM_CONFIG_GLOBALCONFIG: join(cwd, "global.npmrc"),
+    NPM_CONFIG_CACHE: join(cwd, "cache"), NPM_CONFIG_OFFLINE: "true",
+    SMOKE_TRACE: join(cwd, "fetch.log"), ...config,
+  };
+  if (process.platform === "win32") {
+    const drive = parse(cwd).root.slice(0, -1);
+    Object.assign(env, { SYSTEMROOT: process.env.SystemRoot, HOMEDRIVE: drive, HOMEPATH: cwd.slice(drive.length) });
+  }
+  try {
+    writeFileSync(env.SMOKE_TRACE, "");
+    const events = () => readFileSync(env.SMOKE_TRACE, "utf8").split("\n").filter(Boolean);
+    await run({ command: process.execPath, args: ["--import", preload, bin], cwd, env, stderr: "pipe" }, events);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true, maxRetries: 3 });
+  }
+}
+
+// 必须在 fetch 挂起后取消，并在 HTTP 超时之前观察到服务端的 AbortSignal。
+async function waitFor(events, event) {
+  const until = Date.now() + 3000;
+  while (!events().includes(event)) {
+    assert.ok(Date.now() < until, `未观察到 ${event}，已记录 ${events().join(", ")}`);
+    await delay(10);
+  }
+}
+
+async function sdk(bin, version, writable) {
+  const config = writable ? { ...credentials, IMA_READ_ONLY: "false", IMA_ALLOWED_BASE_IDS: "allowed" } : {};
+  await isolated(bin, config, async (params, events) => {
+    const transport = new StdioClientTransport(params);
+    const client = new Client(clientInfo, {
+      supportedProtocolVersions: [version],
+      versionNegotiation: { mode: version === legacy ? "legacy" : { pin: version } },
+    });
+    let stderr = "";
+    transport.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
+    const errors = [];
+    client.onerror = error => errors.push(error);
+    const options = { timeout: 10000 };
+    const call = (name, args, signal) => client.callTool({ name, arguments: args }, { ...options, signal });
+    try {
+      await client.connect(transport, options);
+      assert.equal(client.getNegotiatedProtocolVersion(), version);
+      assert.equal(client.getServerVersion()?.name, "ima-link");
+      assert.ok(client.getServerCapabilities()?.tools);
+      checkTools(await client.listTools({}, options), writable);
+      if (!writable) {
+        const data = checkResult(await call("ima_list_notebooks", {}), "NOT_CONFIGURED");
+        assert.match(data.error.message, /IMA_OPENAPI_CLIENTID/);
+        assert.match(data.error.message, /IMA_OPENAPI_APIKEY/);
+      } else {
+        checkResult(await call("ima_add_note_to_knowledge", writes.ima_add_note_to_knowledge), "BASE_NOT_ALLOWED");
+        assert.deepEqual(events(), [], "白名单外的挂库操作到达上游");
+        const controller = new AbortController();
+        await Promise.all([
+          assert.rejects(call("ima_get_note", { note_id: "cancel" }, controller.signal)),
+          waitFor(events, "pending-cancel").then(() => controller.abort()),
+        ]);
+        await waitFor(events, "aborted-cancel");
+        const data = checkResult(await call("ima_list_notebooks", {}));
+        assert.equal(data.note_folder_infos[0].folder_id, "9876543210123456789");
+        const created = checkResult(await call("ima_create_note", writes.ima_create_note));
+        assert.equal(created.note_id, "created");
+        assert.equal(created.status, "verified");
+      }
+    } finally {
+      await client.close();
+    }
+    checkSafe(stderr);
+    assert.deepEqual(errors, []);
+    assert.deepEqual(events(), writable ? [
+      "get_doc_content", "pending-cancel", "aborted-cancel", "list_notebook", "import_doc", "get_doc_content",
+    ] : []);
+  });
+}
+
+// 独立客户端直接读写逐行 JSON-RPC。串行核对 ID，取消和 EOF 都不应留下额外响应。
+async function independent(bin, version) {
+  await isolated(bin, credentials, async ({ command, args, cwd, env }, events) => {
+    const child = spawn(command, args, { cwd, env, windowsHide: true });
+    const closed = once(child, "close");
+    const lines = createInterface({ input: child.stdout, crlfDelay: Infinity })[Symbol.asyncIterator]();
+    let stderr = "";
+    child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
+    let inputError;
+    child.stdin.on("error", error => { inputError = error; });
+    const kill = () => child.kill("SIGKILL");
+    let timer = setTimeout(kill, 15000);
+    const meta = {
+      "io.modelcontextprotocol/protocolVersion": version,
+      "io.modelcontextprotocol/clientCapabilities": {},
+      "io.modelcontextprotocol/clientInfo": clientInfo,
+    };
+    let sequence = 0;
+    function send(method, params, notification = false) {
+      const id = notification ? undefined : ++sequence;
+      if (version === modern) params = { _meta: meta, ...params };
+      child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
+      return id;
+    }
+    async function request(method, params, errorCode) {
+      const id = send(method, params);
+      const line = await lines.next();
+      assert.ok(!line.done, `响应前进程退出或超时 ${method}`);
+      checkSafe(line.value);
+      const reply = JSON.parse(line.value);
+      assert.equal(reply.jsonrpc, "2.0");
+      assert.equal(reply.id, id);
+      if (errorCode) {
+        assert.equal(reply.error?.code, errorCode);
+        assert.equal(reply.result, undefined);
+        assert.ok(reply.error.message.trim());
+        return;
+      }
+      assert.equal(reply.error, undefined);
+      if (version === modern) assert.equal(reply.result.resultType, "complete");
+      return reply.result;
+    }
+    const get = note_id => ({ name: "ima_get_note", arguments: { note_id } });
+    try {
+      if (version === legacy) {
+        const init = await request("initialize", { protocolVersion: version, capabilities: {}, clientInfo });
+        assert.equal(init.protocolVersion, version);
+        assert.ok(init.capabilities.tools);
+        send("notifications/initialized", {}, true);
+      } else {
+        const info = await request("server/discover", {});
+        assert.ok(info.supportedVersions.includes(version));
+        assert.ok(info.capabilities.tools);
+      }
+      checkTools(await request("tools/list", {}), false);
+      if (version === modern) await request("tools/list", { _meta: {} }, -32602);
+      for (const [name, input] of Object.entries(writes)) {
+        await request("tools/call", { name, arguments: input }, -32602);
+      }
+      assert.deepEqual(events(), [], "只读模式下越权调用到达上游");
+      checkResult(await request("tools/call", get("denied")), "PERMISSION_DENIED");
+      const data = checkResult(await request("tools/call", { name: "ima_list_notebooks" }));
+      assert.equal(data.note_folder_infos[0].folder_id, "9876543210123456789");
+
+      const requestId = send("tools/call", get("cancel"));
+      await waitFor(events, "pending-cancel");
+      send("notifications/cancelled", { requestId }, true);
+      await waitFor(events, "aborted-cancel");
+      assert.equal(checkResult(await request("tools/call", get("read"))).content, "合成正文📓");
+
+      send("tools/call", get("eof"));
+      await waitFor(events, "pending-eof");
+      clearTimeout(timer);
+      timer = setTimeout(kill, 3000);
+      child.stdin.end();
+      await waitFor(events, "aborted-eof");
+      const [code, signal] = await closed;
+      checkSafe(stderr);
+      assert.ifError(inputError);
+      assert.equal(signal, null);
+      assert.equal(code, 0);
+      assert.ok((await lines.next()).done, "stdout 存在多余输出");
+      assert.deepEqual(events(), [
+        "get_doc_content", "list_notebook", "get_doc_content", "pending-cancel", "aborted-cancel",
+        "get_doc_content", "get_doc_content", "pending-eof", "aborted-eof",
+      ]);
+    } finally {
+      clearTimeout(timer);
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      await closed;
+    }
+  });
+}
+
+export function* protocolChecks(bin) {
+  assert.ok(bin && isAbsolute(bin), "用法 node scripts/smoke.mjs <dist/cli.js 绝对路径>");
+  for (const version of [legacy, modern]) {
+    yield [`${version} SDK 无凭证发现和配置错误`, () => sdk(bin, version, false)];
+    yield [`${version} 独立客户端只读、拒写、错误恢复、取消及关闭`, () => independent(bin, version)];
+    yield [`${version} SDK 白名单、取消恢复、单次新建及回读`, () => sdk(bin, version, true)];
+  }
+}
+
+if (process.argv[1] && realpathSync(process.argv[1]) === import.meta.filename) {
+  for (const [name, check] of protocolChecks(process.argv[2])) {
+    await check();
+    console.log("通过", name);
+  }
+}

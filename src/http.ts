@@ -1,0 +1,165 @@
+import { setTimeout as delay } from "node:timers/promises";
+import type { Config } from "./config.js";
+
+const reads = {
+  list_notebook: "note",
+  list_note: "note",
+  search_note: "note",
+  get_doc_content: "note",
+  search_knowledge_base: "wiki",
+  get_knowledge_base: "wiki",
+  get_addable_knowledge_base_list: "wiki",
+  get_knowledge_list: "wiki",
+  search_knowledge: "wiki",
+  get_media_info: "wiki",
+} as const;
+const writes = { import_doc: "note", append_doc: "note", add_knowledge: "wiki" } as const;
+const endpoints = { ...reads, ...writes };
+export type Endpoint = keyof typeof endpoints;
+export type Fields = Record<string, unknown>;
+export class Failure extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly details: Fields = {},
+  ) {
+    super(message);
+  }
+}
+export function invalid(): never {
+  throw new Failure("INVALID_RESPONSE", "上游响应缺字段、类型异常或相互矛盾。");
+}
+export function record(value: unknown): Fields {
+  if (!value || typeof value !== "object" || Array.isArray(value)) invalid();
+  return value as Fields;
+}
+
+async function decode(response: Response, max: number): Promise<Fields> {
+  const reader = response.body?.getReader();
+  if (!reader) invalid();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let size = 0,
+    body = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.length;
+      if (size > max) {
+        void reader.cancel().catch(() => {});
+        throw new Failure("RESPONSE_TOO_LARGE", "响应超过安全上限，请缩小查询范围。");
+      }
+      body += decoder.decode(value, { stream: true });
+    }
+    return record(JSON.parse(body + decoder.decode()));
+  } catch (error) {
+    if (error instanceof Failure) throw error;
+    invalid();
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function classify(status: number, code?: number) {
+  if (status === 401 || code === 20004)
+    return new Failure("AUTH_FAILED", "凭证无效，请在启动环境中重新配置。");
+  if (status >= 300 && status < 400) return new Failure("REDIRECT", "已拒绝重定向。");
+  if (status === 429 || code === 110021 || code === 200001 || code === 20002)
+    return new Failure("RATE_LIMITED", "ima 请求受限，请稍后核对。");
+  if (status === 403 || [110030, 210005, 210011, 210034].includes(code ?? 0))
+    return new Failure("PERMISSION_DENIED", "无访问权限，请检查账号及共享范围。");
+  if (status >= 500 || status === 408 || code === 110010 || code === 210003)
+    return new Failure("UPSTREAM_UNAVAILABLE", "上游服务暂时不可用。");
+  if (status >= 400) return new Failure("HTTP_ERROR", "ima 拒绝了请求。", { http_status: status });
+  if (code) return new Failure("BUSINESS_ERROR", "ima 返回业务错误。", { upstream_code: code });
+  return undefined;
+}
+
+export type Transport = { fetch?: typeof fetch; timeoutMs?: number; maxBytes?: number; backoffMs?: number };
+export class Api {
+  constructor(
+    readonly cfg: Config,
+    readonly signal: AbortSignal,
+    private transport: Transport = {},
+  ) {}
+
+  private async once(endpoint: Endpoint, body: Fields) {
+    const timeout = AbortSignal.timeout(this.transport.timeoutMs ?? 8000);
+    const signal = AbortSignal.any([this.signal, timeout]);
+    try {
+      const response = await (this.transport.fetch ?? fetch)(
+        "https://ima.qq.com/openapi/" + endpoints[endpoint] + "/v1/" + endpoint,
+        {
+          method: "POST",
+          signal,
+          redirect: "manual",
+          credentials: "omit",
+          headers: {
+            "content-type": "application/json",
+            "ima-openapi-clientid": this.cfg.clientId,
+            "ima-openapi-apikey": this.cfg.apiKey,
+            "ima-openapi-ctx": "skill_version=1.1.10",
+          },
+          body: JSON.stringify(body),
+        },
+      );
+      const { status } = response;
+      const json = await decode(response, this.transport.maxBytes ?? 2 * 1024 * 1024).catch((error) => {
+        throw classify(status) ?? error;
+      });
+      const codes = [json.code, json.retcode].filter((c) => c !== undefined);
+      const code = codes.find((c) => c !== 0) ?? codes[0];
+      const error = classify(status, typeof code === "number" ? code : undefined);
+      if (error) throw error;
+      if (code !== 0) invalid();
+      return record(json.data);
+    } catch (error) {
+      if (this.signal.aborted) throw new Failure("CANCELLED", "操作已取消或超过总时限。");
+      if (timeout.aborted) throw new Failure("TIMEOUT", "请求超时。");
+      if (error instanceof Failure) throw error;
+      throw new Failure("NETWORK", "请求失败，请检查网络。");
+    }
+  }
+
+  async post(endpoint: Endpoint, body: Fields): Promise<Fields> {
+    if (!Object.hasOwn(endpoints, endpoint)) invalid();
+    const write = Object.hasOwn(writes, endpoint);
+    if (write && !this.cfg.writable) throw new Failure("READ_ONLY", "当前处于只读模式。");
+    if (!this.cfg.configured)
+      throw new Failure(
+        "NOT_CONFIGURED",
+        "在启动环境设置 IMA_OPENAPI_CLIENTID 和 IMA_OPENAPI_APIKEY 后重启，勿在对话中提供。",
+      );
+    for (let attempt = 0; ; attempt++) {
+      if (this.signal.aborted) throw new Failure("CANCELLED", "操作已取消。");
+      try {
+        return await this.once(endpoint, body);
+      } catch (error) {
+        if (!(error instanceof Failure)) throw error;
+        const retryable = ["UPSTREAM_UNAVAILABLE", "RATE_LIMITED", "TIMEOUT", "NETWORK"].includes(error.code);
+        if (write) {
+          if (
+            [
+              "NETWORK",
+              "TIMEOUT",
+              "CANCELLED",
+              "INVALID_RESPONSE",
+              "RESPONSE_TOO_LARGE",
+              "UPSTREAM_UNAVAILABLE",
+            ].includes(error.code)
+          )
+            throw new Failure(
+              "WRITE_OUTCOME_UNKNOWN",
+              "可能已写入，禁止自动重试。请按已知 ID 只读核对笔记正文或知识库目录。",
+              { cause: error.code },
+            );
+          throw error;
+        }
+        if (!retryable || attempt >= 1) throw error;
+        await delay(this.transport.backoffMs ?? 400, undefined, { signal: this.signal }).catch(() => {
+          throw new Failure("CANCELLED", "操作已取消。");
+        });
+      }
+    }
+  }
+}

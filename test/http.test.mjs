@@ -1,0 +1,138 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { auth, end, note, ok, setup } from "./fixture.mjs";
+
+test("缺失、空白、占位符及旧变量均不发请求，不读本地配置", async () => {
+  for (const val of [
+    undefined,
+    "",
+    "   ",
+    "$" + "{IMA_OPENAPI_APIKEY}",
+    "$env:IMA_OPENAPI_APIKEY",
+    "%IMA_OPENAPI_APIKEY%",
+    "<APIKEY>",
+    "your_api_key",
+  ]) {
+    const { error, calls } = setup(() => ok({}), {
+      ...auth,
+      IMA_OPENAPI_APIKEY: val,
+      IMA_API_KEY: "ignored",
+    });
+    await error("NOT_CONFIGURED", "list_notes");
+    assert.equal(calls.length, 0);
+  }
+});
+for (const [status, code, expected, count] of [
+  [401, 110021, "AUTH_FAILED", 1],
+  [401, 0, "AUTH_FAILED", 1],
+  [403, 0, "PERMISSION_DENIED", 1],
+  [403, 200001, "RATE_LIMITED", 2],
+  [403, 110021, "RATE_LIMITED", 2],
+  [429, 0, "RATE_LIMITED", 2],
+  [200, 110021, "RATE_LIMITED", 2],
+  [200, 200001, "RATE_LIMITED", 2],
+  [200, 20002, "RATE_LIMITED", 2],
+  [200, 110030, "PERMISSION_DENIED", 1],
+  [200, 110001, "BUSINESS_ERROR", 1],
+  [200, 20004, "AUTH_FAILED", 1],
+  [200, 210003, "UPSTREAM_UNAVAILABLE", 2],
+  [500, 0, "UPSTREAM_UNAVAILABLE", 2],
+  [503, 0, "UPSTREAM_UNAVAILABLE", 2],
+  [400, 0, "HTTP_ERROR", 1],
+  [307, 0, "REDIRECT", 1],
+]) {
+  test("HTTP " + status + " / " + code + " → " + expected + "，请求 " + count + " 次", async () => {
+    const { error, calls } = setup(() =>
+      Response.json(
+        { code, msg: "private", data: { ...auth } },
+        {
+          status,
+          headers: { location: "https://invalid.example/private" },
+        },
+      ),
+    );
+    const result = await error(expected, "list_notes");
+    assert.equal(calls.length, count);
+    assert(!JSON.stringify(result).includes("private"));
+  });
+}
+test("retcode、异常 JSON、缺字段、超长 body 和失败后恢复", async () => {
+  for (const data of ["{", "null", "[]", '{"data":{}}', '{"code":0}', '{"code":0,"data":{"is_end":true}}'])
+    await setup(() => new Response(data)).error("INVALID_RESPONSE", "list_notes");
+  await setup(() => Response.json({ code: 0, retcode: 110030 })).error("PERMISSION_DENIED", "list_notes");
+  await setup(() => new Response("x".repeat(1025)), auth, { maxBytes: 1024 }).error(
+    "RESPONSE_TOO_LARGE",
+    "list_notes",
+  );
+  const { run, calls } = setup((_, __, i) =>
+    i === 1
+      ? new Response("oops", { status: 502 })
+      : Response.json({ retcode: 0, data: { ...end, note_book_list: [] } }),
+  );
+  assert.deepEqual(await run("list_notes"), { ...end, note_book_list: [] });
+  assert.equal(calls.length, 2);
+});
+test("凭证、临时授权、签名 URL、原始异常和请求头被排除，未授权主机覆盖无效", async () => {
+  const leak = "do-not-echo";
+  const sensitive = [
+    ...Object.values(auth),
+    ...[
+      "Authorization: Bearer ",
+      "tmpSecretId=",
+      "TmpSecretKey: ",
+      "token=",
+      "https://example.invalid/x?x-cos-security-token=",
+      "https://example.invalid/?q-signature=",
+    ].map((k) => k + leak),
+  ].join("，");
+  const { call, calls } = setup(
+    ({ endpoint }) => {
+      if (endpoint === "list_notes")
+        return ok({
+          ...end,
+          note_book_list: [
+            { title: sensitive, note_id: note, summary: sensitive, headers: auth, username: leak },
+          ],
+        });
+      if (endpoint === "get_doc_content") return ok({ content: sensitive });
+      throw Error(sensitive);
+    },
+    { ...auth, IMA_BASE_URL: "https://invalid.example" },
+  );
+  for (const [name, args] of [
+    ["list_notes", {}],
+    ["get_note", { note_id: note }],
+    ["list_notebooks", {}],
+  ]) {
+    const r = await call(name, args);
+    for (const text of [leak, ...Object.values(auth), "example.invalid", "headers"])
+      assert(!JSON.stringify(r).includes(text));
+  }
+  assert(calls.every((r) => r.url.startsWith("https://ima.qq.com/openapi/note/v1/")));
+});
+test("取消、超时、并发上限和槽位释放", async () => {
+  const hang = (_, signal) =>
+    new Promise((_, reject) => {
+      const keeper = setTimeout(() => reject(Error("timeout")), 1000);
+      signal.addEventListener(
+        "abort",
+        () => {
+          clearTimeout(keeper);
+          reject(signal.reason);
+        },
+        { once: true },
+      );
+    });
+  const timeout = setup(hang, auth, { timeoutMs: 30 });
+  await timeout.error("TIMEOUT", "list_notes");
+  assert.equal(timeout.calls.length, 2);
+  const { run, error, calls } = setup((r, s, i) => (i > 4 ? ok({ ...end, note_book_list: [] }) : hang(r, s)));
+  const controller = new AbortController();
+  const pending = Array.from({ length: 4 }, () => error("CANCELLED", "list_notes", {}, controller.signal));
+  await error("BUSY", "list_notes");
+  controller.abort();
+  await Promise.all(pending);
+  assert.equal(calls.length, 4);
+  await run("list_notes");
+  assert.equal(calls.length, 5);
+});
