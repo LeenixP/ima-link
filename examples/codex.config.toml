@@ -1,0 +1,4 @@
+[mcp_servers.ima_link]
+command = "node"
+args = ["/absolute/path/to/ima-link/dist/cli.js"]
+env_vars = ["IMA_OPENAPI_CLIENTID", "IMA_OPENAPI_APIKEY"]
