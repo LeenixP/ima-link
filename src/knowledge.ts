@@ -103,6 +103,8 @@ export async function media(api: Api, { media_id }: { media_id: string }) {
     media_id,
     media_type: type,
     note_id,
+    knowledge_base_id: data.knowledge_base_id === undefined ? undefined : identifier(data.knowledge_base_id),
+    parent_folder_id: data.parent_folder_id === undefined ? undefined : identifier(data.parent_folder_id),
     type_name:
       type === 11 ? "笔记" : type === 1 ? "PDF" : type === 2 ? "网页" : type === 6 ? "微信文章" : "其他媒体",
   };

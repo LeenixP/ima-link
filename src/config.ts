@@ -20,21 +20,24 @@ export type Config = ReturnType<typeof config>;
 // Sanitize before pagination. Preserve table cells, code fences and adjacent Chinese prose.
 export function redact(text: string, cfg: Config) {
   const mask = "[已隐藏]";
-  let safe = text
-    .replace(/https?:\/\/[^\s<>"'|)。，；！？、（）\x60\u4e00-\u9fff]+/gi, (url) =>
-      /[?&](?:q-sign[^=]*|q-ak|sig(?:nature)?|token|auth(?:orization)?|access_token|security-token|expires|ossaccesskeyid|x-(?:amz|cos|oss)-[\w-]+)=/i.test(
+  let safe = text.replace(/https?:\/\/[^\s<>"'|。，；！？、（）\x60*]+/gi, (url) => {
+    const signature =
+      /[?&](?:q-sign[\w-]*|q-ak|sig(?:n|nature)?|token|auth(?:orization)?|access_token|security-token|expires|ossaccesskeyid|x-(?:amz|cos|oss)-[\w-]+)=/i.exec(
         url,
-      )
-        ? mask
-        : url,
-    )
-    .replace(
-      /((?:["']?)(?:ima[-_]openapi[-_](?:clientid|apikey)|authorization|(?:tmp)?secret[_-]?(?:id|key)|api[_-]?key|(?:session[_-]?|security[_-]?|access[_-]?)?token|q-signature|x-cos-security-token)["']?[ \t]*[:=][ \t]*["']?(?:Bearer[ \t]+)?)[a-z0-9._~+/%=:@&?-]+/gi,
-      "$1" + mask,
-    )
-    .replace(/\bBearer[ \t]+[a-z0-9._~+/%=-]+/gi, "Bearer " + mask);
+      );
+    if (!signature) return url;
+    // A non-ASCII path may precede a signature. Only split trailing prose after it.
+    const tail = url.slice(signature.index);
+    const end = tail.search(/[\p{Script=Han}\p{Extended_Pictographic}】」》\])]/u);
+    return end < 0 ? mask : mask + tail.slice(end);
+  });
   for (const secret of [cfg.apiKey, cfg.clientId].sort((a, b) => b.length - a.length)) {
     if (secret) safe = safe.replaceAll(secret, mask);
   }
-  return safe;
+  return safe
+    .replace(
+      /(?<![\w-])((?:ima[-_]openapi[-_](?:clientid|apikey)|authorization|(?:tmp[_-]?)?secret[_-]?(?:id|key)|api[_-]?key|(?:session[_-]?|security[_-]?|access[_-]?)?token|q-signature|x-cos-security-token)["']?[ \t]*[:=][ \t]*["']?(?:(?:Basic|Bearer)[ \t]+)?)[a-z0-9._~+/%=:@&?!-]+/gi,
+      "$1" + mask,
+    )
+    .replace(/\bBearer[ \t]+[a-z0-9._~+/%=-]+/gi, "Bearer " + mask);
 }

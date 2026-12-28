@@ -110,6 +110,31 @@ test("凭证、临时授权、签名 URL、原始异常和请求头被排除，�
   }
   assert(calls.every((r) => r.url.startsWith("https://ima.qq.com/openapi/note/v1/")));
 });
+test("授权值、中文路径签名链接与相邻 Markdown 分隔符", async () => {
+  const env = { ...auth, IMA_OPENAPI_APIKEY: "synthetic!compound" };
+  const raw = [
+    "Authorization: Basic ZmFrZQ==",
+    "api_key=" + env.IMA_OPENAPI_APIKEY,
+    "|[资料](https://example.invalid/中文(v2).pdf?q-signature=hidden&extra=x)|保留|",
+    "**https://example.invalid/a?sign=hidden**，后文",
+    "`https://example.invalid/?X-Amz-Signature=hidden`相邻正文",
+    "https://example.invalid/?q-ak=hidden中文！",
+    "https://example.invalid/public?format=text",
+  ].join("\n");
+  const { run } = setup(() => ok({ content: raw }), env);
+  assert.equal(
+    (await run("get_note", { note_id: note })).content,
+    [
+      "Authorization: Basic [已隐藏]",
+      "api_key=[已隐藏]",
+      "|[资料]([已隐藏])|保留|",
+      "**[已隐藏]**，后文",
+      "`[已隐藏]`相邻正文",
+      "[已隐藏]中文！",
+      "https://example.invalid/public?format=text",
+    ].join("\n"),
+  );
+});
 test("取消、超时、并发上限和槽位释放", async () => {
   const hang = (_, signal) =>
     new Promise((_, reject) => {

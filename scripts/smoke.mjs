@@ -19,9 +19,17 @@ const credentials = {
   IMA_OPENAPI_APIKEY: "synthetic-key-stdio",
 };
 const reads = [
-  "ima_list_notebooks", "ima_list_notes", "ima_search_notes", "ima_get_note",
-  "ima_search_knowledge_bases", "ima_get_knowledge_bases", "ima_list_addable_bases",
-  "ima_list_knowledge", "ima_search_knowledge", "ima_get_media_info", "ima_read_knowledge_note",
+  "ima_list_notebooks",
+  "ima_list_notes",
+  "ima_search_notes",
+  "ima_get_note",
+  "ima_search_knowledge_bases",
+  "ima_get_knowledge_bases",
+  "ima_list_addable_bases",
+  "ima_list_knowledge",
+  "ima_search_knowledge",
+  "ima_get_media_info",
+  "ima_read_knowledge_note",
 ];
 const writes = {
   ima_create_note: { content: "测试" },
@@ -32,10 +40,17 @@ const writes = {
 function checkTools({ tools }, writable) {
   checkSafe(JSON.stringify(tools));
   const expected = writable ? [...reads, ...Object.keys(writes)] : [...reads];
-  assert.deepEqual(tools.map(t => t.name).sort(), expected.sort());
+  assert.deepEqual(tools.map((t) => t.name).sort(), expected.sort());
   for (const tool of tools) {
     assert.equal(tool.annotations?.readOnlyHint, reads.includes(tool.name), tool.name);
+    assert.equal(tool.annotations?.destructiveHint, false, tool.name);
+    assert.equal(tool.annotations?.idempotentHint, reads.includes(tool.name), tool.name);
+    assert.equal(tool.annotations?.openWorldHint, true, tool.name);
     assert.equal(tool.inputSchema.type, "object", tool.name);
+    assert.equal(tool.inputSchema.additionalProperties, false, tool.name);
+    for (const [key, field] of Object.entries(tool.inputSchema.properties)) {
+      assert.ok(field.description?.trim(), tool.name + "." + key);
+    }
     assert.ok(tool.description?.trim(), tool.name);
   }
 }
@@ -48,7 +63,7 @@ function checkSafe(text) {
 
 function checkResult(result, code) {
   checkSafe(JSON.stringify(result));
-  assert.ok(result.content.some(c => c.type === "text" && c.text.trim()));
+  assert.ok(result.content.some((c) => c.type === "text" && c.text.trim()));
   assert.equal(result.isError ?? false, !!code);
   assert.equal(result.structuredContent.error?.code, code);
   return result.structuredContent;
@@ -58,21 +73,41 @@ async function isolated(bin, config, run) {
   mkdirSync(temp, { recursive: true });
   const cwd = mkdtempSync(join(temp, "stdio "));
   const env = {
-    USER: "smoke", LOGNAME: "smoke", USERNAME: "smoke",
-    PATH: dirname(process.execPath), HOME: cwd, USERPROFILE: cwd, APPDATA: cwd, LOCALAPPDATA: cwd,
-    TMP: cwd, TEMP: cwd, TMPDIR: cwd, XDG_CONFIG_HOME: cwd, XDG_CACHE_HOME: cwd,
-    NPM_CONFIG_USERCONFIG: join(cwd, "user.npmrc"), NPM_CONFIG_GLOBALCONFIG: join(cwd, "global.npmrc"),
-    NPM_CONFIG_CACHE: join(cwd, "cache"), NPM_CONFIG_OFFLINE: "true",
-    SMOKE_TRACE: join(cwd, "fetch.log"), ...config,
+    USER: "smoke",
+    LOGNAME: "smoke",
+    USERNAME: "smoke",
+    PATH: dirname(process.execPath),
+    HOME: cwd,
+    USERPROFILE: cwd,
+    APPDATA: cwd,
+    LOCALAPPDATA: cwd,
+    TMP: cwd,
+    TEMP: cwd,
+    TMPDIR: cwd,
+    XDG_CONFIG_HOME: cwd,
+    XDG_CACHE_HOME: cwd,
+    NPM_CONFIG_USERCONFIG: join(cwd, "user.npmrc"),
+    NPM_CONFIG_GLOBALCONFIG: join(cwd, "global.npmrc"),
+    NPM_CONFIG_CACHE: join(cwd, "cache"),
+    NPM_CONFIG_OFFLINE: "true",
+    SMOKE_TRACE: join(cwd, "fetch.log"),
+    ...config,
   };
   if (process.platform === "win32") {
     const drive = parse(cwd).root.slice(0, -1);
-    Object.assign(env, { SYSTEMROOT: process.env.SystemRoot, HOMEDRIVE: drive, HOMEPATH: cwd.slice(drive.length) });
+    Object.assign(env, {
+      SYSTEMROOT: process.env.SystemRoot,
+      HOMEDRIVE: drive,
+      HOMEPATH: cwd.slice(drive.length),
+    });
   }
   try {
     writeFileSync(env.SMOKE_TRACE, "");
     const events = () => readFileSync(env.SMOKE_TRACE, "utf8").split("\n").filter(Boolean);
-    await run({ command: process.execPath, args: ["--import", preload, bin], cwd, env, stderr: "pipe" }, events);
+    await run(
+      { command: process.execPath, args: ["--import", preload, bin], cwd, env, stderr: "pipe" },
+      events,
+    );
   } finally {
     rmSync(cwd, { recursive: true, force: true, maxRetries: 3 });
   }
@@ -96,9 +131,11 @@ async function sdk(bin, version, writable) {
       versionNegotiation: { mode: version === legacy ? "legacy" : { pin: version } },
     });
     let stderr = "";
-    transport.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
+    transport.stderr.setEncoding("utf8").on("data", (chunk) => {
+      stderr += chunk;
+    });
     const errors = [];
-    client.onerror = error => errors.push(error);
+    client.onerror = (error) => errors.push(error);
     const options = { timeout: 10000 };
     const call = (name, args, signal) => client.callTool({ name, arguments: args }, { ...options, signal });
     try {
@@ -112,7 +149,10 @@ async function sdk(bin, version, writable) {
         assert.match(data.error.message, /IMA_OPENAPI_CLIENTID/);
         assert.match(data.error.message, /IMA_OPENAPI_APIKEY/);
       } else {
-        checkResult(await call("ima_add_note_to_knowledge", writes.ima_add_note_to_knowledge), "BASE_NOT_ALLOWED");
+        checkResult(
+          await call("ima_add_note_to_knowledge", writes.ima_add_note_to_knowledge),
+          "BASE_NOT_ALLOWED",
+        );
         assert.deepEqual(events(), [], "白名单外的挂库操作到达上游");
         const controller = new AbortController();
         await Promise.all([
@@ -131,22 +171,37 @@ async function sdk(bin, version, writable) {
     }
     checkSafe(stderr);
     assert.deepEqual(errors, []);
-    assert.deepEqual(events(), writable ? [
-      "get_doc_content", "pending-cancel", "aborted-cancel", "list_notebook", "import_doc", "get_doc_content",
-    ] : []);
+    assert.deepEqual(
+      events(),
+      writable
+        ? [
+            "get_doc_content",
+            "pending-cancel",
+            "aborted-cancel",
+            "list_notebook",
+            "import_doc",
+            "get_doc_content",
+          ]
+        : [],
+    );
   });
 }
 
 // 独立客户端直接读写逐行 JSON-RPC。串行核对 ID，取消和 EOF 都不应留下额外响应。
-async function independent(bin, version) {
-  await isolated(bin, credentials, async ({ command, args, cwd, env }, events) => {
+async function independent(bin, version, writable = false) {
+  const environment = writable ? { ...credentials, IMA_READ_ONLY: "false" } : credentials;
+  await isolated(bin, environment, async ({ command, args, cwd, env }, events) => {
     const child = spawn(command, args, { cwd, env, windowsHide: true });
     const closed = once(child, "close");
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity })[Symbol.asyncIterator]();
     let stderr = "";
-    child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
+    child.stderr.setEncoding("utf8").on("data", (chunk) => {
+      stderr += chunk;
+    });
     let inputError;
-    child.stdin.on("error", error => { inputError = error; });
+    child.stdin.on("error", (error) => {
+      inputError = error;
+    });
     const kill = () => child.kill("SIGKILL");
     let timer = setTimeout(kill, 15000);
     const meta = {
@@ -179,7 +234,7 @@ async function independent(bin, version) {
       if (version === modern) assert.equal(reply.result.resultType, "complete");
       return reply.result;
     }
-    const get = note_id => ({ name: "ima_get_note", arguments: { note_id } });
+    const get = (note_id) => ({ name: "ima_get_note", arguments: { note_id } });
     try {
       if (version === legacy) {
         const init = await request("initialize", { protocolVersion: version, capabilities: {}, clientInfo });
@@ -191,7 +246,35 @@ async function independent(bin, version) {
         assert.ok(info.supportedVersions.includes(version));
         assert.ok(info.capabilities.tools);
       }
-      checkTools(await request("tools/list", {}), false);
+      checkTools(await request("tools/list", {}), writable);
+      if (writable) {
+        for (const revision of ["2099-01-01", legacy]) {
+          await request(
+            "tools/call",
+            {
+              _meta: { ...meta, "io.modelcontextprotocol/protocolVersion": revision },
+              name: "ima_create_note",
+              arguments: writes.ima_create_note,
+            },
+            -32022,
+          );
+        }
+        assert.deepEqual(events(), [], "非法版本发起写入");
+        checkTools(await request("tools/list", {}), true);
+        child.stdin.end();
+        const [code] = await closed;
+        assert.equal(code, 0);
+        checkSafe(stderr);
+        return;
+      }
+      await request("tools/call", { name: credentials.IMA_OPENAPI_APIKEY, arguments: {} }, -32602);
+      checkResult(
+        await request("tools/call", {
+          name: "ima_list_notes",
+          arguments: { [credentials.IMA_OPENAPI_CLIENTID]: "x" },
+        }),
+        "INVALID_INPUT",
+      );
       if (version === modern) await request("tools/list", { _meta: {} }, -32602);
       for (const [name, input] of Object.entries(writes)) {
         await request("tools/call", { name, arguments: input }, -32602);
@@ -220,8 +303,15 @@ async function independent(bin, version) {
       assert.equal(code, 0);
       assert.ok((await lines.next()).done, "stdout 存在多余输出");
       assert.deepEqual(events(), [
-        "get_doc_content", "list_notebook", "get_doc_content", "pending-cancel", "aborted-cancel",
-        "get_doc_content", "get_doc_content", "pending-eof", "aborted-eof",
+        "get_doc_content",
+        "list_notebook",
+        "get_doc_content",
+        "pending-cancel",
+        "aborted-cancel",
+        "get_doc_content",
+        "get_doc_content",
+        "pending-eof",
+        "aborted-eof",
       ]);
     } finally {
       clearTimeout(timer);
@@ -232,6 +322,7 @@ async function independent(bin, version) {
 }
 
 export function* protocolChecks(bin) {
+  yield ["现代协议每次校验版本，错误版本零写入", () => independent(bin, modern, true)];
   assert.ok(bin && isAbsolute(bin), "用法 node scripts/smoke.mjs <dist/cli.js 绝对路径>");
   for (const version of [legacy, modern]) {
     yield [`${version} SDK 无凭证发现和配置错误`, () => sdk(bin, version, false)];

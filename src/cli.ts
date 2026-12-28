@@ -2,11 +2,13 @@
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { config } from "./config.js";
 import { createServer, version } from "./server.js";
+import { LocalStdio } from "./stdio.js";
 
 const cfg = config(process.env);
 const args = process.argv.slice(2);
 if (!args.length) {
   const handle = serveStdio(() => createServer(cfg), {
+    transport: new LocalStdio(),
     legacy: "serve",
     onerror: () => console.error("ima-link 协议传输异常"),
   });

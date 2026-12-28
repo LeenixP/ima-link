@@ -214,6 +214,47 @@ test("分页环路、扫描上限和明确拒绝均不补写，可按原笔记 I
     false,
   );
 });
+test("根目录回执或媒体位置与目录不符时不得确认成功", async () => {
+  for (const [receipt, metadata] of [
+    [{ folder_id: "other" }, {}],
+    [{ parent_folder_id: "other" }, {}],
+    [{}, { knowledge_base_id: "other" }],
+    [{}, { parent_folder_id: "other" }],
+  ]) {
+    const { run } = queue([
+      allow(),
+      details(),
+      list([], []),
+      ok({ media_id, ...receipt }),
+      ok({ media_type: 11, notebook_ext_info: { notebook_id: note_id }, ...metadata }),
+      list([{ ...entry, parent_folder_id: "kb" }], []),
+    ]);
+    const r = await run("add_note_to_knowledge", { note_id, title, knowledge_base_id: "kb" });
+    assert.equal(r.status, "partial_success");
+    assert.equal(r.note_id, note_id);
+    assert.equal(r.media_id, media_id);
+  }
+});
+test("授权响应含异常的第二个业务码时停止挂库", async () => {
+  for (const retcode of [null, false, "0", {}]) {
+    const { calls, error } = queue([
+      Response.json({ code: 0, retcode, data: { ...end, addable_knowledge_base_list: [base] } }),
+    ]);
+    await error("INVALID_RESPONSE", "add_note_to_knowledge", link);
+    assert.equal(calls.length, 1);
+  }
+});
+test("代码块中的井号不能当作标题移除，保留形似参数的稳定 ID", async () => {
+  const opaque = "ref-token=abc";
+  const code = "```sh\n# 保留\n```";
+  const after = () => ok({ content: code.replace("# ", "") });
+  const ack = () => ok({ note_id: opaque });
+  const { run } = queue([ack(), after(), ok({ content: "" }), ack(), after()]);
+  const result = await run("create_note", { content: code });
+  assert.equal(result.note_id, opaque);
+  assert.equal(result.status, "accepted_unverified");
+  assert.equal((await run("append_note", { note_id: opaque, content: code })).status, "accepted_unverified");
+});
 test("网络故障、5xx、超时和异常回执不重发，结果未知保留已知 ID", async () => {
   for (const [tool, input, prior, endpoint] of [
     ["create_note", { content }, () => [], "import_doc"],
@@ -225,6 +266,8 @@ test("网络故障、5xx、超时和异常回执不重发，结果未知保留�
         throw Error("network");
       },
       () => new Response("", { status: 503 }),
+      () => Response.json({ code: 110021 }, { status: 503 }),
+      () => Response.json({ code: 200001 }, { status: 408 }),
       stalled,
       () => new Response("{"),
     ]) {

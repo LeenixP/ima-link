@@ -47,9 +47,15 @@ async function submit(
   const parsed = id.safeParse(receipt[key]);
   if (!parsed.success) return { ...known, recovery, ...uncertain("回执缺少有效 ID") };
   const result = { ...known, [key]: parsed.data };
-  for (const field of ["note_id", "knowledge_base_id", "folder_id"]) {
-    if (known[field] !== undefined && receipt[field] !== undefined && receipt[field] !== known[field])
-      return { ...known, receipt_id: parsed.data, recovery, ...partial("回执与目标不符") };
+  const expected = { ...known };
+  if (link) {
+    expected.folder_id = known.folder_id ?? known.knowledge_base_id;
+    expected.parent_folder_id = expected.folder_id;
+    expected.media_type = 11;
+  }
+  for (const [field, value] of Object.entries(expected)) {
+    if (value !== undefined && receipt[field] !== undefined && receipt[field] !== value)
+      return { ...result, ...known, receipt_id: parsed.data, recovery, ...partial("回执与目标不符") };
   }
   try {
     const evidence = await check(parsed.data);
@@ -71,7 +77,9 @@ function matches(actual: string, markdown: string) {
   // Plaintext has no guaranteed lossless Markdown representation. Only accept
   // exact text or the common ATX heading conversion, never a substring.
   const text = normalize(markdown).trim();
-  const plain = text.replace(/^#{1,6}[ \t]+/gm, "").trim();
+  const plain = /^(?: {0,3}(?:```|~~~)| {4}|\t)/m.test(markdown)
+    ? text
+    : text.replace(/^#{1,6}[ \t]+/gm, "").trim();
   const observed = normalize(actual).trim();
   return observed.length > 0 && (observed === text || observed === plain);
 }
@@ -147,6 +155,11 @@ async function link(api: Api, input: Target & { note_id: string; title: string }
     async (media_id) => {
       const info = await media(api, { media_id });
       if (info.note_id !== note_id) return partial("媒体与笔记 ID 不匹配");
+      if (
+        (info.knowledge_base_id !== undefined && info.knowledge_base_id !== knowledge_base_id) ||
+        (info.parent_folder_id !== undefined && info.parent_folder_id !== (folder_id ?? knowledge_base_id))
+      )
+        return partial("媒体归属与目标位置冲突");
       let conflict = false;
       const found = await findPage(list, (page) => {
         const current = location(page, target);

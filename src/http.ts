@@ -61,6 +61,7 @@ async function decode(response: Response, max: number): Promise<Fields> {
 }
 
 function classify(status: number, code?: number) {
+  if (status >= 500 || status === 408) return new Failure("UPSTREAM_UNAVAILABLE", "上游服务暂时不可用。");
   if (status === 401 || code === 20004)
     return new Failure("AUTH_FAILED", "凭证无效，请在启动环境中重新配置。");
   if (status >= 300 && status < 400) return new Failure("REDIRECT", "已拒绝重定向。");
@@ -68,8 +69,7 @@ function classify(status: number, code?: number) {
     return new Failure("RATE_LIMITED", "ima 请求受限，请稍后核对。");
   if (status === 403 || [110030, 210005, 210011, 210034].includes(code ?? 0))
     return new Failure("PERMISSION_DENIED", "无访问权限，请检查账号及共享范围。");
-  if (status >= 500 || status === 408 || code === 110010 || code === 210003)
-    return new Failure("UPSTREAM_UNAVAILABLE", "上游服务暂时不可用。");
+  if (code === 110010 || code === 210003) return new Failure("UPSTREAM_UNAVAILABLE", "上游服务暂时不可用。");
   if (status >= 400) return new Failure("HTTP_ERROR", "ima 拒绝了请求。", { http_status: status });
   if (code) return new Failure("BUSINESS_ERROR", "ima 返回业务错误。", { upstream_code: code });
   return undefined;
@@ -108,6 +108,8 @@ export class Api {
         throw classify(status) ?? error;
       });
       const codes = [json.code, json.retcode].filter((c) => c !== undefined);
+      if (!codes.every(Number.isSafeInteger))
+        throw classify(status) ?? new Failure("INVALID_RESPONSE", "业务码类型异常。");
       const code = codes.find((c) => c !== 0) ?? codes[0];
       const error = classify(status, typeof code === "number" ? code : undefined);
       if (error) throw error;
