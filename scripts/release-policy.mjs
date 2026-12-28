@@ -44,9 +44,12 @@ export function checkEvent(env, event) {
     env.GITHUB_EVENT_NAME === "push" && env.GITHUB_REF_TYPE === "tag" &&
     env.GITHUB_REF?.startsWith("refs/tags/v") && event.ref === env.GITHUB_REF &&
     event.created === true && event.deleted === false && event.forced === false &&
-    env.GITHUB_WORKFLOW_REF === `${repo}/${workflow}@${env.GITHUB_REF}` &&
-    /^[0-9a-f]{40}$/.test(env.GITHUB_SHA),
+    env.GITHUB_WORKFLOW_REF === `${repo}/${workflow}@${env.GITHUB_REF}`,
     "只接受 publish.yml 的新建版本标签推送",
+  );
+  requireCheck(
+    typeof env.GITHUB_SHA === "string" && /^[0-9a-f]{64}$/.test(env.GITHUB_SHA),
+    "GITHUB_SHA 必须是本仓库完整的 64 位 SHA256 提交 ID",
   );
   requireCheck(
     /^[1-9]\d*$/.test(env.RELEASE_ARTIFACT_ID) && Number.isSafeInteger(Number(env.RELEASE_ARTIFACT_ID)) &&

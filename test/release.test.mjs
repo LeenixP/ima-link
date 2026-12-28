@@ -14,7 +14,7 @@ const source = `https://github.com/${repo}`;
 const workflow = ".github/workflows/publish.yml";
 const version = "0.1.0-rc.1";
 const ref = `refs/tags/v${version}`;
-const sha = "a".repeat(40);
+const sha = "0123456789abcdef".repeat(4);
 const registry = "https://registry.npmjs.org/";
 const name = "ima-link";
 const filename = `${name}-${version}.tgz`;
@@ -53,6 +53,17 @@ test("只接受目标仓库的新标签和本次 CI 的有效输出", () => {
   ]) assert.throws(() => checkEvent(env, { ...event, ...bad }));
 });
 
+test("SHA256 仓库的 GITHUB_SHA 只接受完整的 64 位小写十六进制提交 ID", () => {
+  const { env, event } = push();
+  assert.equal(sha.length, 64);
+  assert.deepEqual(checkEvent(env, event), { version, tag: "next" });
+  for (const invalid of [
+    sha.slice(0, 40), sha.slice(0, 63), `${sha}0`, `${sha.slice(0, 63)}g`, sha.toUpperCase(),
+  ]) {
+    assert.throws(() => checkEvent({ ...env, GITHUB_SHA: invalid }, event), /GITHUB_SHA/);
+  }
+});
+
 test("HEAD、标签解引用后的提交和 origin/main 祖先检查缺一不可", () => {
   const { env } = push();
   const commands = [];
@@ -70,7 +81,7 @@ test("HEAD、标签解引用后的提交和 origin/main 祖先检查缺一不可
     assert.throws(() => checkSource(env, () => {
       if (call++ !== index) return sha;
       if (index === 2) throw new Error("not an ancestor");
-      return "0".repeat(40);
+      return "0".repeat(64);
     }));
   }
 });
@@ -296,7 +307,7 @@ test("只接受 npm 验签结果中绑定当前工作流、提交及制品的证
   };
   verifyAudit(report(), release, sha);
   assert.throws(() => verifyAudit({ verified: [] }, release, sha));
-  assert.throws(() => verifyAudit(report(), release, "b".repeat(40)));
+  assert.throws(() => verifyAudit(report(), release, "b".repeat(64)));
   assert.throws(() => verifyAudit(report(), { ...release, integrity: "sha512-AAAA" }, sha));
   statement.predicate.buildDefinition.externalParameters.workflow.path = "other.yml";
   assert.throws(() => verifyAudit(report(), release, sha));
