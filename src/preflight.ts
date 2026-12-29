@@ -22,6 +22,35 @@ function active(signal: AbortSignal) {
 // Only positional reads on the caller's handle. Cache adjacent frame headers,
 // but skip over media payloads rather than buffering a whole file.
 const block = 128 * 1024;
+// Concurrent positional reads can race when Windows restores a shared
+// handle's seek position. Serialize only the system calls on that handle.
+const pending = new WeakMap<FileHandle, Promise<void>>();
+async function readAt(
+  file: FileHandle,
+  buffer: Buffer,
+  offset: number,
+  length: number,
+  position: number,
+  signal: AbortSignal,
+) {
+  const read = () => {
+    active(signal);
+    return file.read(buffer, offset, length, position);
+  };
+  if (process.platform !== "win32") return read();
+  const previous = pending.get(file) ?? Promise.resolve();
+  const operation = previous.then(read);
+  const tail = operation.then(
+    () => {},
+    () => {},
+  );
+  pending.set(file, tail);
+  try {
+    return await operation;
+  } finally {
+    if (pending.get(file) === tail) pending.delete(file);
+  }
+}
 class Source {
   private start = 0;
   private cache = Buffer.alloc(0);
@@ -39,7 +68,14 @@ class Source {
       this.cache = Buffer.allocUnsafe(Math.min(block, this.size - offset));
       let n = 0;
       while (n < this.cache.length) {
-        const { bytesRead } = await this.file.read(this.cache, n, this.cache.length - n, offset + n);
+        const { bytesRead } = await readAt(
+          this.file,
+          this.cache,
+          n,
+          this.cache.length - n,
+          offset + n,
+          this.signal,
+        );
         active(this.signal);
         check(bytesRead > 0);
         n += bytesRead;

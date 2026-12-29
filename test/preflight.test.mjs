@@ -300,6 +300,19 @@ test("定位读取保留原始文件位置，不按名称重新打开文件，�
   await sample("测试", async (file) => {
     const pos = (await file.stat()).size;
     await file.write("abc", pos);
+    let outstanding = 0;
+    let peak = 0;
+    const read = file.read.bind(file);
+    file.read = async (...args) => {
+      outstanding++;
+      peak = Math.max(peak, outstanding);
+      await new Promise((resolve) => setImmediate(resolve));
+      try {
+        return await read(...args);
+      } finally {
+        outstanding--;
+      }
+    };
     const results = await Promise.all(
       ["未创建的名字.txt", "未创建的名字.md"].map((name) => preflight(file, name, signal)),
     );
@@ -308,6 +321,9 @@ test("定位读取保留原始文件位置，不按名称重新打开文件，�
       [13, 7],
     );
     const next = await file.read(zero(3), 0, 3, null);
+    assert.equal(outstanding, 0);
+    if (process.platform === "win32") assert.equal(peak, 1, "同一 Windows 文件句柄不能交错恢复读位置");
+    assert.equal(next.bytesRead, 3);
     assert.equal(next.buffer.toString(), "abc");
   });
 });
