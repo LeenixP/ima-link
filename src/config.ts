@@ -17,20 +17,54 @@ export function config(env: NodeJS.ProcessEnv) {
 
 export type Config = ReturnType<typeof config>;
 
+const mask = "[已隐藏]";
+const signedQuery =
+  /[?&](?:q-sign[\w-]*|q-ak|sig(?:n|nature)?|token|auth(?:orization)?|access_token|security-token|expires|ossaccesskeyid|x-(?:amz|cos|oss)-[\w-]+)=/i;
+
+// Look for adjacent prose only after the final parameter and any filename extension.
+function trailingText(url: string) {
+  const last = url.slice(Math.max(url.lastIndexOf("&"), url.indexOf("?")));
+  const value = last.slice(last.indexOf("=") + 1);
+  const start = signedQuery.test(last) ? 0 : value.lastIndexOf(".") + 1;
+  const tail = value.slice(start);
+  const boundary = tail.search(/[\p{Script=Han}\p{Extended_Pictographic}（]/u);
+  return boundary > 0 ? tail.slice(boundary) : "";
+}
+
+function redactLinks(text: string) {
+  const scheme = /https?:\/\//gi;
+  let copied = 0;
+  const parts: string[] = [];
+  for (let match = scheme.exec(text); match; match = scheme.exec(text)) {
+    // A closing Markdown delimiter ends a URL, a balanced filename like fw(1).bin does not.
+    const closing: string[] = [];
+    let end = scheme.lastIndex;
+    for (; end < text.length; end++) {
+      const ch = text.charAt(end);
+      if (/[\s<>"'|。，；！？、】」》\x60*]/u.test(ch)) break;
+      if (
+        (ch === "h" || ch === "H") &&
+        /\p{Script=Han}/u.test(text.charAt(end - 1)) &&
+        /^https?:\/\//i.test(text.slice(end, end + 8))
+      )
+        break;
+      if (ch === "(") closing.push(")");
+      if (ch === "（") closing.push("）");
+      if (ch === "[") closing.push("]");
+      if ((ch === ")" || ch === "）" || ch === "]") && closing.pop() !== ch) break;
+    }
+    scheme.lastIndex = end;
+    const url = text.slice(match.index, end);
+    if (!signedQuery.test(url)) continue;
+    parts.push(text.slice(copied, match.index), mask, trailingText(url));
+    copied = end;
+  }
+  return parts.join("") + text.slice(copied);
+}
+
 // Sanitize before pagination. Preserve table cells, code fences and adjacent Chinese prose.
 export function redact(text: string, cfg: Config) {
-  const mask = "[已隐藏]";
-  let safe = text.replace(/https?:\/\/[^\s<>"'|。，；！？、（）\x60*]+/gi, (url) => {
-    const signature =
-      /[?&](?:q-sign[\w-]*|q-ak|sig(?:n|nature)?|token|auth(?:orization)?|access_token|security-token|expires|ossaccesskeyid|x-(?:amz|cos|oss)-[\w-]+)=/i.exec(
-        url,
-      );
-    if (!signature) return url;
-    // A non-ASCII path may precede a signature. Only split trailing prose after it.
-    const tail = url.slice(signature.index);
-    const end = tail.search(/[\p{Script=Han}\p{Extended_Pictographic}】」》\])]/u);
-    return end < 0 ? mask : mask + tail.slice(end);
-  });
+  let safe = redactLinks(text);
   for (const secret of [cfg.apiKey, cfg.clientId].sort((a, b) => b.length - a.length)) {
     if (secret) safe = safe.replaceAll(secret, mask);
   }
