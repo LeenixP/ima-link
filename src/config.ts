@@ -12,13 +12,33 @@ export function config(env: NodeJS.ProcessEnv) {
     .split(",")
     .map((v) => v.trim())
     .filter(Boolean);
-  return { clientId, apiKey, configured, writable: env.IMA_READ_ONLY === "false", allowed: new Set(allowed) };
+  const writable = env.IMA_READ_ONLY === "false";
+  const uploadRoot = writable ? (env.IMA_UPLOAD_ROOT?.trim() ?? "") : "";
+  const downloadRoot = writable ? (env.IMA_DOWNLOAD_ROOT?.trim() ?? "") : "";
+  const remote = env.IMA_ALLOW_REMOTE === "true";
+  const mediaRead = !!downloadRoot || env.IMA_ALLOW_MEDIA_READ === "true";
+  const enabled = env.IMA_TOOLS?.split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return {
+    clientId,
+    apiKey,
+    configured,
+    writable,
+    allowed: new Set(allowed),
+    uploadRoot,
+    downloadRoot,
+    remote,
+    mediaRead,
+    filePassword: env.IMA_FILE_PASSWORD ?? "",
+    enabled: enabled ? new Set(enabled) : undefined,
+  };
 }
 
 export type Config = ReturnType<typeof config>;
 
 const mask = "[已隐藏]";
-const signedQuery =
+export const signedQuery =
   /[?&](?:q-sign[\w-]*|q-ak|sig(?:n|nature)?|token|auth(?:orization)?|access_token|security-token|expires|ossaccesskeyid|x-(?:amz|cos|oss)-[\w-]+)=/i;
 
 // Bare URLs have no closing delimiter. A decimal point in prose is not a file extension.
@@ -73,12 +93,14 @@ function redactLinks(text: string) {
 // Sanitize before pagination. Preserve table cells, code fences and adjacent Chinese prose.
 export function redact(text: string, cfg: Config) {
   let safe = redactLinks(text);
-  for (const secret of [cfg.apiKey, cfg.clientId].sort((a, b) => b.length - a.length)) {
+  for (const secret of [cfg.apiKey, cfg.clientId, cfg.filePassword.length >= 8 ? cfg.filePassword : ""].sort(
+    (a, b) => b.length - a.length,
+  )) {
     if (secret) safe = safe.replaceAll(secret, mask);
   }
   return safe
     .replace(
-      /(?<![\w-])((?:ima[-_]openapi[-_](?:clientid|apikey)|authorization|(?:tmp[_-]?)?secret[_-]?(?:id|key)|api[_-]?key|(?:session[_-]?|security[_-]?|access[_-]?)?token|q-signature|x-cos-security-token)["']?[ \t]*[:=][ \t]*["']?(?:(?:Basic|Bearer)[ \t]+)?)[a-z0-9._~+/%=:@&?!-]+/gi,
+      /(?<![\w-])((?:ima[-_]openapi[-_](?:clientid|apikey)|authorization|password|(?:tmp[_-]?)?secret[_-]?(?:id|key)|api[_-]?key|(?:session[_-]?|security[_-]?|access[_-]?)?token|q-signature|x-ima-[\w-]+|x-cos-security-token)["']?[ \t]*[:=][ \t]*["']?(?:(?:Basic|Bearer)[ \t]+)?)[a-z0-9._~+/%=:@&?!-]+/gi,
       "$1" + mask,
     )
     .replace(/\bBearer[ \t]+[a-z0-9._~+/%=-]+/gi, "Bearer " + mask);

@@ -70,7 +70,7 @@ export function contract(request, path, body) {
       "content-type": "application/json",
       "ima-openapi-clientid": auth.IMA_OPENAPI_CLIENTID,
       "ima-openapi-apikey": auth.IMA_OPENAPI_APIKEY,
-      "ima-openapi-ctx": "skill_version=1.1.10",
+      "ima-openapi-ctx": "skill_version=1.1.11",
     },
   });
 }

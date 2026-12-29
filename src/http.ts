@@ -1,7 +1,10 @@
 import { setTimeout as delay } from "node:timers/promises";
 import type { Config } from "./config.js";
 
+export const skillVersion = "1.1.11";
 const reads = {
+  check_skill_update: "version",
+  check_repeated_names: "wiki",
   list_notebook: "note",
   list_note: "note",
   search_note: "note",
@@ -13,8 +16,14 @@ const reads = {
   search_knowledge: "wiki",
   get_media_info: "wiki",
 } as const;
-const writes = { import_doc: "note", append_doc: "note", add_knowledge: "wiki" } as const;
-const endpoints = { ...reads, ...writes };
+const writes = {
+  import_doc: "note",
+  append_doc: "note",
+  add_knowledge: "wiki",
+  create_media: "wiki",
+  import_urls: "wiki",
+} as const;
+export const endpoints = { ...reads, ...writes };
 export type Endpoint = keyof typeof endpoints;
 export type Fields = Record<string, unknown>;
 export class Failure extends Error {
@@ -73,26 +82,49 @@ function classify(status: number, code?: number) {
     return new Failure("RATE_LIMITED", "ima 请求受限，请稍后核对。");
   if (status === 403 || [110030, 220030, 210005, 210011, 210034].includes(code ?? 0))
     return new Failure("PERMISSION_DENIED", "无访问权限，请检查账号及共享范围。");
-  if (code === 110010 || code === 210003) return new Failure("UPSTREAM_UNAVAILABLE", "上游服务暂时不可用。");
+  if ([110010, 110013, 210003, 100003].includes(code ?? 0))
+    return new Failure("UPSTREAM_UNAVAILABLE", "上游服务暂时不可用。");
   if (status >= 400) return new Failure("HTTP_ERROR", "ima 拒绝了请求。", { http_status: status });
   if (code) return new Failure("BUSINESS_ERROR", "ima 返回业务错误。", { upstream_code: code });
   return undefined;
 }
 
-export type Transport = { fetch?: typeof fetch; timeoutMs?: number; maxBytes?: number; backoffMs?: number };
+export type Transport = {
+  fetch?: typeof fetch;
+  timeoutMs?: number;
+  maxBytes?: number;
+  backoffMs?: number;
+  lookup?: (hostname: string) => Promise<string[]>;
+  external?: (
+    url: URL,
+    address: string,
+    headers: Record<string, string>,
+    signal: AbortSignal,
+  ) => Promise<Response>;
+};
 export class Api {
   constructor(
     readonly cfg: Config,
     readonly signal: AbortSignal,
-    private transport: Transport = {},
+    readonly transport: Transport = {},
   ) {}
 
   private async once(endpoint: Endpoint, body: Fields) {
-    const timeout = AbortSignal.timeout(this.transport.timeoutMs ?? 8000);
+    const timeout = AbortSignal.timeout(
+      this.transport.timeoutMs ??
+        (endpoint === "get_doc_content" ||
+        endpoint === "import_urls" ||
+        endpoint === "import_doc" ||
+        endpoint === "append_doc"
+          ? 25000
+          : 8000),
+    );
     const signal = AbortSignal.any([this.signal, timeout]);
     try {
       const response = await (this.transport.fetch ?? fetch)(
-        "https://ima.qq.com/openapi/" + endpoints[endpoint] + "/v1/" + endpoint,
+        "https://ima.qq.com/openapi/" +
+          (endpoint === "check_skill_update" ? "" : endpoints[endpoint] + "/v1/") +
+          endpoint,
         {
           method: "POST",
           signal,
@@ -102,13 +134,16 @@ export class Api {
             "content-type": "application/json",
             "ima-openapi-clientid": this.cfg.clientId,
             "ima-openapi-apikey": this.cfg.apiKey,
-            "ima-openapi-ctx": "skill_version=1.1.10",
+            "ima-openapi-ctx": "skill_version=" + skillVersion,
           },
           body: JSON.stringify(body),
         },
       );
       const { status } = response;
-      const json = await decode(response, this.transport.maxBytes ?? 2 * 1024 * 1024).catch((error) => {
+      const json = await decode(
+        response,
+        this.transport.maxBytes ?? (endpoint === "get_doc_content" ? 32 : 2) * 1024 * 1024,
+      ).catch((error) => {
         throw classify(status) ?? error;
       });
       const codes = [json.code, json.retcode].filter((c) => c !== undefined);
