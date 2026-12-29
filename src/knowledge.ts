@@ -54,7 +54,7 @@ function entry(item: Fields) {
   const type = item.media_type;
   if (type !== undefined && (typeof type !== "number" || !Number.isInteger(type))) invalid();
   const parent_folder_id = item.parent_folder_id ? identifier(item.parent_folder_id) : undefined;
-  const highlight_content = item.highlight_content ? string(item.highlight_content) : undefined;
+  const highlight_content = item.highlight_content === undefined ? undefined : string(item.highlight_content);
   const common = { parent_folder_id, highlight_content, media_type: type };
   if (type === 99 || (item.folder_id && item.name && type === undefined)) {
     const folder_id = identifier(alias(item.folder_id, item.media_id));
@@ -154,7 +154,7 @@ export const knowledge = {
     directory,
   ),
   ima_search_knowledge: tool(
-    "在指定库内检索，保留命中片段和父目录。片段不能作为全文。",
+    "在指定库内检索，保留命中片段和父目录。片段不能作为全文。pagination=not_provided 时停止翻页，结果可能不完整。",
     z.strictObject({
       knowledge_base_id: baseId,
       query,
@@ -162,7 +162,12 @@ export const knowledge = {
     }),
     async (api, input) => {
       const data = await api.post("search_knowledge", input);
-      return { ...page(data, input.cursor), info_list: records(data.info_list).map(entry) };
+      // Some search responses contain hits but no evidence of page boundaries.
+      const pagination =
+        !Object.hasOwn(data, "is_end") && !Object.hasOwn(data, "next_cursor")
+          ? { pagination: "not_provided" }
+          : page(data, input.cursor);
+      return { ...pagination, info_list: records(data.info_list).map(entry) };
     },
   ),
   ima_get_media_info: tool(

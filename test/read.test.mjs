@@ -16,6 +16,67 @@ const path = [
 ];
 const media = { media_id, parent_folder_id: parent, title: "MIPI CSI 调试记录" };
 
+const search = { ...kb, query: "MIPI" };
+const hit = { media_id: "m", media_type: 1, title: "MIPI" };
+for (const info_list of [
+  [hit],
+  [],
+  [
+    { ...media, highlight_content: "<em>MIPI</em>" },
+    { ...hit, highlight_content: "" },
+  ],
+]) {
+  test(`库内检索缺少两个分页字段，保留 ${info_list.length} 条命中且不推断末页`, async () => {
+    const { run, calls } = setup(() => ok({ info_list }));
+    const result = await run("search_knowledge", search);
+    assert.deepEqual(result, {
+      pagination: "not_provided",
+      info_list: info_list.map((item) => ({ ...item, kind: "media" })),
+    });
+    assert.equal(calls.length, 1);
+    contract(calls[0], "wiki/search_knowledge", { ...search, cursor: "" });
+  });
+}
+test("库内检索保留正常分页，拒绝残缺字段、重复游标和损坏条目", async () => {
+  const first = { is_end: false, next_cursor: cursor };
+  const { run, calls } = setup(({ body }) => ok({ ...(body.cursor ? end : first), info_list: [hit] }));
+  assert.deepEqual(await run("search_knowledge", search), {
+    ...first,
+    info_list: [{ ...hit, kind: "media" }],
+  });
+  assert.deepEqual(await run("search_knowledge", { ...search, cursor }), {
+    ...end,
+    info_list: [{ ...hit, kind: "media" }],
+  });
+  assert.equal(calls.length, 2);
+  for (const bad of [{ is_end: false }, first, { is_end: false, next_cursor: "" }]) {
+    await setup(() => ok({ ...bad, info_list: [] })).error("INVALID_CURSOR", "search_knowledge", {
+      ...search,
+      cursor,
+    });
+  }
+  for (const bad of [
+    { next_cursor: cursor, info_list: [] },
+    { is_end: null, info_list: [] },
+    {},
+    { info_list: [null] },
+    { info_list: [{ title: "无 ID" }] },
+    { info_list: [{ ...hit, media_type: "1" }] },
+    { info_list: [{ ...hit, highlight_content: false }] },
+  ])
+    await setup(() => ok(bad)).error("INVALID_RESPONSE", "search_knowledge", search);
+});
+test("无分页兼容不扩展到可见库、可添加库、目录或笔记列表", async () => {
+  for (const [name, args, key] of [
+    ["search_knowledge_bases", {}, "info_list"],
+    ["list_addable_bases", {}, "addable_knowledge_base_list"],
+    ["list_knowledge", kb, "knowledge_list"],
+    ["list_notes", {}, "note_book_list"],
+    ["list_notebooks", {}, "note_folder_infos"],
+  ])
+    await setup(() => ok({ [key]: [] })).error("INVALID_RESPONSE", name, args);
+});
+
 test("笔记本、笔记和知识库分别遵守游标、字段与数量约定", async () => {
   const replies = [
     { note_folder_infos: [book], next_version: cursor, is_end: false, next_cursor: cursor },
