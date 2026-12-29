@@ -9,6 +9,18 @@ export const ok = (data) => Response.json({ code: 0, data });
 export const end = { is_end: true };
 export const note = "90071992547409939999";
 
+// HTTP headers and the first byte arrived before the connection broke.
+export function interrupted() {
+  return new Response(
+    new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("{"));
+        setTimeout(() => controller.error(new TypeError("terminated")), 1);
+      },
+    }),
+  );
+}
+
 export function setup(reply, env = auth, options = {}) {
   const calls = [];
   const execute = service(config(env), {

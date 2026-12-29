@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { auth, contract, end, note, ok, setup, write } from "./fixture.mjs";
+import { auth, contract, end, interrupted, note, ok, setup, write } from "./fixture.mjs";
 
 const note_id = note;
 const media_id = "m1";
@@ -255,6 +255,24 @@ test("代码块中的井号不能当作标题移除，保留形似参数的稳�
   assert.equal(result.status, "accepted_unverified");
   assert.equal((await run("append_note", { note_id: opaque, content: code })).status, "accepted_unverified");
 });
+test("三种写入收到 HTTP 200 后断流均不重发，保留已知 ID 和核对提示", async () => {
+  for (const [tool, input, prior, endpoint] of [
+    ["create_note", { content, folder_id: "book" }, [], "import_doc"],
+    ["append_note", { note_id, content }, [ok({ content: "原文" })], "append_doc"],
+    ["add_note_to_knowledge", link, pre(), "add_knowledge"],
+  ]) {
+    const count = prior.length;
+    const { calls, error } = setup(() => prior.shift() ?? interrupted(), write);
+    const failure = await error("WRITE_OUTCOME_UNKNOWN", tool, input);
+    assert.equal(failure.status, "unknown");
+    assert.equal(failure.cause, "NETWORK");
+    assert(failure.recovery);
+    for (const key of ["note_id", "folder_id", "knowledge_base_id"]) assert.equal(failure[key], input[key]);
+    assert.equal(calls.length, count + 1);
+    assert.equal(calls.filter((r) => r.endpoint === endpoint).length, 1);
+  }
+});
+
 test("网络故障、5xx、超时和异常回执不重发，结果未知保留已知 ID", async () => {
   for (const [tool, input, prior, endpoint] of [
     ["create_note", { content }, () => [], "import_doc"],

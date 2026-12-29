@@ -42,7 +42,11 @@ async function decode(response: Response, max: number): Promise<Fields> {
     body = "";
   try {
     while (true) {
-      const { done, value } = await reader.read();
+      // Only a rejected stream read is a transport failure. Decoding and
+      // parsing a complete but invalid response must not trigger a retry.
+      const { done, value } = await reader.read().catch(() => {
+        throw new Failure("NETWORK", "读取响应时连接中断。");
+      });
       if (done) break;
       size += value.length;
       if (size > max) {
@@ -62,12 +66,12 @@ async function decode(response: Response, max: number): Promise<Fields> {
 
 function classify(status: number, code?: number) {
   if (status >= 500 || status === 408) return new Failure("UPSTREAM_UNAVAILABLE", "上游服务暂时不可用。");
-  if (status === 401 || code === 20004)
+  if (status === 401 || code === 20004 || code === 200002)
     return new Failure("AUTH_FAILED", "凭证无效，请在启动环境中重新配置。");
   if (status >= 300 && status < 400) return new Failure("REDIRECT", "已拒绝重定向。");
   if (status === 429 || code === 110021 || code === 200001 || code === 20002)
     return new Failure("RATE_LIMITED", "ima 请求受限，请稍后核对。");
-  if (status === 403 || [110030, 210005, 210011, 210034].includes(code ?? 0))
+  if (status === 403 || [110030, 220030, 210005, 210011, 210034].includes(code ?? 0))
     return new Failure("PERMISSION_DENIED", "无访问权限，请检查账号及共享范围。");
   if (code === 110010 || code === 210003) return new Failure("UPSTREAM_UNAVAILABLE", "上游服务暂时不可用。");
   if (status >= 400) return new Failure("HTTP_ERROR", "ima 拒绝了请求。", { http_status: status });

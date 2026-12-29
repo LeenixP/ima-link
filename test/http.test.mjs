@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { auth, end, note, ok, setup } from "./fixture.mjs";
+import { auth, end, interrupted, note, ok, setup } from "./fixture.mjs";
 
 test("缺失、空白、占位符及旧变量均不发请求，不读本地配置", async () => {
   for (const val of [
@@ -56,6 +56,83 @@ for (const [status, code, expected, count] of [
     assert(!JSON.stringify(result).includes("private"));
   });
 }
+for (const field of ["code", "retcode"]) {
+  for (const [status, code, expected] of [
+    [200, 200002, "AUTH_FAILED"],
+    [403, 200002, "AUTH_FAILED"],
+    [200, 220030, "PERMISSION_DENIED"],
+    [200, 110030, "PERMISSION_DENIED"],
+    [200, 20004, "AUTH_FAILED"],
+    [401, 110021, "AUTH_FAILED"],
+    [403, 110021, "RATE_LIMITED"],
+    [429, 0, "RATE_LIMITED"],
+  ]) {
+    test(`资料访问 HTTP ${status} / ${field}=${code} 分类为 ${expected}`, async () => {
+      const { calls, call } = setup(() =>
+        Response.json(
+          {
+            [field]: code,
+            msg: "private-body",
+            errmsg: "private-body",
+            data: { title: "private-body" },
+          },
+          { status },
+        ),
+      );
+      const result = await call("get_media_info", { media_id: "m" });
+      assert.equal(result.isError, true);
+      assert.doesNotMatch(JSON.stringify(result), /private-body/);
+      assert.equal(result.structuredContent.error.code, expected);
+      assert.equal(calls.length, expected === "RATE_LIMITED" ? 2 : 1);
+    });
+  }
+}
+
+test("HTTP 200 正文中断只重试一次，丢弃残片后完整恢复", async () => {
+  const { calls, run } = setup((_, __, attempt) =>
+    attempt === 1 ? interrupted() : ok({ content: "恢复😀" }),
+  );
+  assert.equal((await run("get_note", { note_id: note })).content, "恢复😀");
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].endpoint, "get_doc_content");
+  assert.deepEqual(calls[0], calls[1]);
+});
+test("连续两次断流耗尽读取重试预算，不返回底层异常", async () => {
+  const { calls, call } = setup(interrupted);
+  const result = await call("get_note", { note_id: note });
+  assert.equal(calls.length, 2);
+  assert.equal(result.structuredContent.error.code, "NETWORK");
+  assert.doesNotMatch(JSON.stringify(result), /terminated/);
+});
+test("已读完的坏 JSON、非法 UTF-8、截断字符和超限响应均不重试", async () => {
+  for (const [body, code] of [
+    ["{", "INVALID_RESPONSE"],
+    [new Uint8Array([0xff]), "INVALID_RESPONSE"],
+    [new Uint8Array([0xe4, 0xb8]), "INVALID_RESPONSE"],
+    ["x".repeat(129), "RESPONSE_TOO_LARGE"],
+  ]) {
+    const { calls, error } = setup(() => new Response(body), auth, { maxBytes: 128 });
+    await error(code, "get_note", { note_id: note });
+    assert.equal(calls.length, 1);
+  }
+});
+test("读到首块后主动取消，中止优先于断流且不重试", async () => {
+  const controller = new AbortController();
+  const { calls, error } = setup(
+    (_, signal) =>
+      new Response(
+        new ReadableStream({
+          start(stream) {
+            stream.enqueue(new TextEncoder().encode("{"));
+            signal.addEventListener("abort", () => stream.error(new TypeError("terminated")), { once: true });
+            setTimeout(() => controller.abort(), 1);
+          },
+        }),
+      ),
+  );
+  await error("CANCELLED", "get_note", { note_id: note }, controller.signal);
+  assert.equal(calls.length, 1);
+});
 test("retcode、异常 JSON、缺字段、超长 body 和失败后恢复", async () => {
   for (const data of ["{", "null", "[]", '{"data":{}}', '{"code":0}', '{"code":0,"data":{"is_end":true}}'])
     await setup(() => new Response(data)).error("INVALID_RESPONSE", "list_notes");
