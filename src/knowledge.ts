@@ -17,6 +17,18 @@ import {
   tool,
 } from "./fields.js";
 import { readNote } from "./notes.js";
+import { typeName } from "./formats.js";
+import { revision } from "./structure.js";
+
+function metadata(item: Fields, keys: string[]) {
+  const result: Fields = {};
+  for (const key of keys) {
+    const value = item[key];
+    if (typeof value === "string" || typeof value === "boolean" || typeof value === "number")
+      result[key] = value;
+  }
+  return result;
+}
 
 function alias(a: unknown, b: unknown) {
   const values = [a, b]
@@ -27,7 +39,18 @@ function alias(a: unknown, b: unknown) {
   return string(values[0]);
 }
 function base(item: Fields) {
-  return { id: identifier(alias(item.id, item.kb_id)), name: alias(item.name, item.kb_name) };
+  return {
+    id: identifier(alias(item.id, item.kb_id)),
+    name: alias(item.name, item.kb_name),
+    cover_url:
+      typeof item.cover_url === "string" && /^https:\/\/[^\s?#@]+$/i.test(item.cover_url)
+        ? item.cover_url
+        : undefined,
+    ...metadata(item, ["is_personal", "is_shared", "role", "permission", "create_time", "modify_time"]),
+    recommended_questions: Array.isArray(item.recommended_questions)
+      ? item.recommended_questions.map(string)
+      : undefined,
+  };
 }
 export async function bases(api: Api, { ids }: { ids: string[] }) {
   const data = await api.post("get_knowledge_base", { ids });
@@ -57,7 +80,21 @@ function entry(item: Fields) {
   if (type !== undefined && (typeof type !== "number" || !Number.isInteger(type))) invalid();
   const parent_folder_id = optionalId(item.parent_folder_id);
   const highlight_content = item.highlight_content === undefined ? undefined : string(item.highlight_content);
-  const common = { parent_folder_id, highlight_content, media_type: type };
+  const common = {
+    parent_folder_id,
+    highlight_content,
+    media_type: type,
+    ...metadata(item, [
+      "file_number",
+      "folder_number",
+      "is_top",
+      "create_time",
+      "modify_time",
+      "file_size",
+      "summary",
+      "status",
+    ]),
+  };
   const explicitFolder = optionalId(item.folder_id);
   if (type === 99 || (explicitFolder !== undefined && item.name && type === undefined)) {
     const folder_id = alias(explicitFolder, optionalId(item.media_id));
@@ -92,8 +129,7 @@ export async function directory(
   };
 }
 
-export async function media(api: Api, { media_id }: { media_id: string }) {
-  const data = await api.post("get_media_info", { media_id });
+export function mediaInfo(data: Fields, media_id: string) {
   const type = data.media_type;
   checkEcho(data.media_id, media_id);
   if (typeof type !== "number" || !Number.isInteger(type)) invalid();
@@ -104,9 +140,22 @@ export async function media(api: Api, { media_id }: { media_id: string }) {
     note_id,
     knowledge_base_id: optionalId(data.knowledge_base_id),
     parent_folder_id: optionalId(data.parent_folder_id),
-    type_name:
-      type === 11 ? "笔记" : type === 1 ? "PDF" : type === 2 ? "网页" : type === 6 ? "微信文章" : "其他媒体",
+    type_name: typeName(type),
+    ...metadata(data, [
+      "title",
+      "file_name",
+      "file_size",
+      "duration",
+      "create_time",
+      "modify_time",
+      "summary",
+      "status",
+      "content_type",
+    ]),
   };
+}
+export async function media(api: Api, { media_id }: { media_id: string }) {
+  return mediaInfo(await api.post("get_media_info", { media_id }), media_id);
 }
 
 export const knowledge = {
@@ -170,17 +219,18 @@ export const knowledge = {
     },
   ),
   ima_get_media_info: tool(
-    "仅返回媒体类型及可用的笔记 ID，省略下载链接和授权字段。",
+    "返回媒体类型、可用元数据及笔记 ID，省略下载链接和授权字段。",
     z.strictObject({
       media_id: mediaId,
     }),
     media,
   ),
   ima_read_knowledge_note: tool(
-    "仅对类型 11 的知识库笔记按码点分段读取纯文本。",
+    "仅对类型 11 的知识库笔记按码点分段读取纯文本。结构化内容请用返回的 note_id 读取。",
     z.strictObject({
       media_id: mediaId,
       ...segment,
+      revision,
     }),
     async (api, input) => {
       const info = await media(api, input);
