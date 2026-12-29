@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { channel } from "node:diagnostics_channel";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, parse } from "node:path";
@@ -144,39 +145,114 @@ function sdkClient(version) {
   });
 }
 
-async function notePages(bin, version) {
-  await isolated(bin, credentials, async (params) => {
-    const client = sdkClient(version);
+// SDK 的 onclose 不提供退出码。仅在 start 同步创建进程时订阅，避免并行会话串线。
+class ObservedTransport extends StdioClientTransport {
+  start() {
+    const created = channel("child_process");
+    const observe = ({ process: child }) => {
+      this.child = child;
+    };
+    created.subscribe(observe);
     try {
-      await client.connect(new StdioClientTransport(params), { timeout: 10000 });
+      return super.start();
+    } finally {
+      created.unsubscribe(observe);
+    }
+  }
+}
+
+// 子进程错误可能含路径、密钥或源代码。只输出固定类别，不输出原文。
+function classify(stderr) {
+  if (/ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND/.test(stderr)) return "module-missing";
+  if (/SyntaxError/.test(stderr)) return "syntax";
+  if (/FATAL ERROR|Assertion failed|Fatal JavaScript/.test(stderr)) return "runtime-fatal";
+  if (/ima-link 协议传输异常/.test(stderr)) return "transport";
+  return stderr ? "other" : "empty";
+}
+
+function sdkFailure(error) {
+  if (/ReadBuffer exceeded maximum size/.test(error.message)) return "buffer-limit";
+  return ["EPIPE", "ECONNRESET"].includes(error.code) ? error.code : "other";
+}
+
+async function withSdk(params, version, run) {
+  const transport = new ObservedTransport(params);
+  const client = sdkClient(version);
+  let stderr = "";
+  transport.stderr.setEncoding("utf8").on("data", (chunk) => {
+    stderr += chunk;
+  });
+  const errors = [];
+  client.onerror = (error) => errors.push(sdkFailure(error));
+  let phase = "connect";
+  let completed = 0;
+  const pending = new Set();
+  const options = { timeout: 10000 };
+  const call = async (name, args, signal) => {
+    phase = "tools/call";
+    const request = { name, offset: args.offset ?? 0 };
+    pending.add(request);
+    try {
+      const result = await client.callTool({ name, arguments: args }, { ...options, signal });
+      pending.delete(request);
+      completed++;
+      return result;
+    } finally {
+      if (signal?.aborted) pending.delete(request);
+    }
+  };
+  try {
+    try {
+      await client.connect(transport, options);
       assert.equal(client.getNegotiatedProtocolVersion(), version);
-      const call = (tool, args) =>
-        client.callTool({ name: "ima_" + tool, arguments: args }, { timeout: 10000 });
-      for (const tool of ["get_note", "read_knowledge_note"]) {
-        for (const id of Object.keys(pages)) await checkPages(call, tool, id);
-      }
+      phase = "tools/list";
+      await run(client, call, options);
     } finally {
       await client.close();
     }
+  } catch (error) {
+    if (!["CONNECTION_CLOSED", "REQUEST_TIMEOUT"].includes(error?.code)) throw error;
+    const { child } = transport;
+    const details = {
+      node: process.version,
+      version,
+      phase,
+      completed,
+      pending: [...pending],
+      exitCode: child?.exitCode ?? null,
+      signal: child?.signalCode ?? null,
+      stdoutBytes: child?.stdout?.bytesRead ?? null,
+      stderr: classify(stderr),
+      sdk: errors,
+    };
+    throw Object.assign(new Error(`${error.code} ${JSON.stringify(details)}`), { code: error.code, details });
+  }
+  checkSafe(stderr);
+  assert.deepEqual(errors, []);
+}
+
+export async function notePages(bin, version, { parallel = false, maxBufferSize } = {}) {
+  await isolated(bin, credentials, async (params) => {
+    await withSdk({ ...params, maxBufferSize }, version, async (_, request) => {
+      const call = (tool, args) => request("ima_" + tool, args);
+      const tools = ["get_note", "read_knowledge_note"];
+      const read = async (tool) => {
+        for (const id of Object.keys(pages)) await checkPages(call, tool, id);
+      };
+      if (!parallel) {
+        for (const tool of tools) await read(tool);
+      } else {
+        const results = await Promise.allSettled(tools.map(read));
+        for (const result of results) if (result.status === "rejected") throw result.reason;
+      }
+    });
   });
 }
 
 async function sdk(bin, version, writable) {
   const config = writable ? { ...credentials, IMA_READ_ONLY: "false", IMA_ALLOWED_BASE_IDS: "allowed" } : {};
   await isolated(bin, config, async (params, events) => {
-    const transport = new StdioClientTransport(params);
-    const client = sdkClient(version);
-    let stderr = "";
-    transport.stderr.setEncoding("utf8").on("data", (chunk) => {
-      stderr += chunk;
-    });
-    const errors = [];
-    client.onerror = (error) => errors.push(error);
-    const options = { timeout: 10000 };
-    const call = (name, args, signal) => client.callTool({ name, arguments: args }, { ...options, signal });
-    try {
-      await client.connect(transport, options);
-      assert.equal(client.getNegotiatedProtocolVersion(), version);
+    await withSdk(params, version, async (client, call, options) => {
       assert.equal(client.getServerVersion()?.name, "ima-link");
       assert.ok(client.getServerCapabilities()?.tools);
       checkTools(await client.listTools({}, options), writable);
@@ -202,11 +278,7 @@ async function sdk(bin, version, writable) {
         assert.equal(created.note_id, "created");
         assert.equal(created.status, "verified");
       }
-    } finally {
-      await client.close();
-    }
-    checkSafe(stderr);
-    assert.deepEqual(errors, []);
+    });
     assert.deepEqual(
       events(),
       writable
