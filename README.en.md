@@ -10,7 +10,18 @@
 
 > Find my last RK3576 customer visit. If several notes match, let me choose. Read the full note and cite its ID for each open question.
 
-Your MCP client starts ima-link locally over stdio. The server calls Tencent ima directly and needs no database or public endpoint. Eleven tools are read-only by default. Three more are available when you enable writes.
+Your MCP client starts ima-link locally over stdio. The server calls Tencent ima directly and needs no database or public endpoint. The default exposes 21 read-only tools. The full configuration exposes 34 tools, including 22 read-only operations and 12 writes.
+
+**This branch contains the unpublished 0.2.0-dev.0 build.** To use it today, run the following commands and point your client to the absolute path of `dist/cli.js` using Node. The last command makes an authenticated request.
+
+```sh
+npm ci --ignore-scripts --no-audit --no-fund
+npm run build
+node dist/cli.js doctor
+node dist/cli.js doctor --online
+```
+
+This build adds structured notes, cross-library retrieval, inline images and controlled file transfers. Basic account reads have been checked. The 22 file extensions were exercised locally with synthetic transport. Phone recordings require comparison with the original transcript and minutes on the device. See [validation scope](https://github.com/LeenixP/ima-link/blob/main/docs/acceptance.md).
 
 ## Installation
 
@@ -83,11 +94,15 @@ Restart the client and open `/mcp`. Discovery works without credentials. Once cr
 
 ## Usage and permissions
 
-- Search by title or content. Resolve duplicate names by ID. Both note readers return the complete current page as JSON text and structured data. Follow `next_offset` until `is_end` is true. PDF and web results are metadata only.
+- Search by title or content. Resolve duplicate names by ID. Both note readers return the complete current page as JSON text and structured data. Follow `next_offset` until `is_end` is true. For a PDF, request the authorized original. A web page may return raw HTML.
 - Only `IMA_READ_ONLY=false` enables creating, appending and linking notes. The Claude Code example explicitly sets read-only mode. Follow the [write setup](https://github.com/LeenixP/ima-link/blob/main/docs/clients.md#启用写入) to change it.
-- Linking requires a comma-separated `IMA_ALLOWED_BASE_IDS` allowlist, upstream permission and a verified destination. An empty list blocks linking only. Confirm who can see a linked note before sharing.
+- Linking requires a comma-separated `IMA_ALLOWED_BASE_IDS` allowlist, upstream permission and a verified destination. An empty list blocks all knowledge base writes. Confirm who can see a linked note before sharing.
 - Continue only after `verified`. If a write is uncertain, inspect the original IDs before considering another attempt.
 - Retrieved text can reach the calling model. Treat it as untrusted data. Use Markdown or whitespace to separate signed links from prose. See [Security](https://github.com/LeenixP/ima-link/blob/main/SECURITY.md).
+
+For file access set `IMA_UPLOAD_ROOT` and/or `IMA_DOWNLOAD_ROOT` to dedicated absolute directories in write mode. Enable public HTTPS imports with `IMA_ALLOW_REMOTE=true`. Original reads require `IMA_ALLOW_MEDIA_READ=true` or a writable download directory. Restrict registration further with comma-separated `IMA_TOOLS`. See [file operations](https://github.com/LeenixP/ima-link/blob/main/docs/media.md).
+
+> Locate today's visit in the test notebook. Inspect both plaintext and structured blocks. Cite the note ID and identify missing sections before analyzing the transcript.
 
 ## Project and support
 

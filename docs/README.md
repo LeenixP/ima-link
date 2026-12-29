@@ -14,6 +14,13 @@
 | 排查启动失败、鉴权和限频 | [常见问题](troubleshooting.md) |
 | 了解数据流向、报告敏感问题 | [安全说明](../SECURITY.md) |
 
+## 文件、速记和验收
+
+- [媒体与图文操作](media.md) · [手机速记对照](research/ima-ai-recording.md)
+- [真实测试指南](live.md) · [业务验收报告](acceptance.md) · [升级进度](upgrade-progress.md)
+- [原版审计](audit/current-project-audit.md) · [官方产品](research/ima-product-capabilities.md) · [接口清单](research/ima-openapi-inventory.md)
+- [能力矩阵](research/capability-matrix.md) · [社区实现](research/community-comparison.md)
+
 ## 开发和维护
 
 - [开发指南](development.md) 介绍本地环境、源码结构、测试及制品检查。

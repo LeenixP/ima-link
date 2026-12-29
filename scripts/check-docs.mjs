@@ -4,6 +4,9 @@ import { dirname, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { parse } from "smol-toml";
 import { tools, version } from "../dist/server.js";
+import { formats } from "../dist/formats.js";
+import { endpoints } from "../dist/http.js";
+import * as z from "zod";
 
 const read = (path) => readFileSync(path, "utf8").replaceAll("\r\n", "\n");
 const pkg = JSON.parse(read("package.json"));
@@ -45,7 +48,28 @@ assert.equal(pkg.bugs.url, repo + "/issues");
 const githubFiles = repo + "/blob/main/";
 const readmes = ["README.md", "README.en.md"];
 const names = Object.keys(tools).sort();
-assert.equal(names.length, 14);
+assert.equal(names.length, 34);
+assert.equal(names.filter((name) => tools[name].write).length, 12);
+const inventory = read("docs/research/ima-openapi-inventory.md");
+const matrix = read("docs/research/capability-matrix.md");
+for (const name of names) {
+  const line = docs["docs/tools.md"].split("\n").find((s) => s.startsWith("| `" + name + "` |"));
+  assert.ok(line && matrix.includes(name), name + " 缺少工具或矩阵条目");
+  const cols = line.split("|").map((s) => s.trim());
+  const schema = z.toJSONSchema(tools[name].schema, { io: "input" });
+  const required = schema.required ?? [];
+  assert.equal(cols[3], required.join("、") || "无", name + " 必填参数");
+  assert.equal(
+    cols[4],
+    Object.keys(schema.properties)
+      .filter((k) => !required.includes(k))
+      .join("、") || "无",
+    name + " 可选参数",
+  );
+}
+for (const name of Object.keys(endpoints)) assert(inventory.includes(name), name + " 接口清单缺失");
+for (const row of formats)
+  assert(matrix.includes("`." + row.extension + "`"), row.extension + " 格式矩阵缺失");
 for (const [file, doc] of Object.entries(docs)) {
   assert.equal([...doc.matchAll(/^# /gm)].length, 1, file);
   assert.equal([...doc.matchAll(/^```/gm)].length % 2, 0, file);
@@ -77,7 +101,7 @@ for (const [file, doc] of Object.entries(docs)) {
       assert(headings.includes(anchor), file + " 无效章节 " + href);
     }
   }
-  for (const [, script] of doc.matchAll(/\bnpm run ([\w:-]+)/g))
+  for (const [, script] of doc.matchAll(/\bnpm run (?:--silent )?([\w:-]+)/g))
     assert(Object.hasOwn(pkg.scripts, script), script);
   for (const [, path] of doc.matchAll(/\bnode ((?:dist|scripts)\/[\w./-]+\.(?:mjs|js))\b/g))
     assert(existsSync(path), path);
@@ -123,7 +147,7 @@ assert.deepEqual(snippets(clients, "toml")[2].env_vars, [
   "IMA_READ_ONLY",
   "IMA_ALLOWED_BASE_IDS",
 ]);
-for (const example of snippets(docs["docs/tools.md"], "json")) {
+for (const example of ["docs/tools.md", "docs/media.md"].flatMap((path) => snippets(docs[path], "json"))) {
   if (example.name) tools[example.name].schema.parse(example.arguments);
 }
 for (const tool of ["claude mcp add --transport stdio --scope user ima-link", "codex mcp add ima_link"]) {

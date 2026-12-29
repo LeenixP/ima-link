@@ -2,7 +2,7 @@
 
 [文档首页](README.md) / 接口兼容说明
 
-本文面向接口维护者。MCP 参数和调用示例见[工具参考](tools.md)。上游契约以腾讯公开的 ima-skills 1.1.10 为基准，社区样本作为兼容性补充。业务验证均使用合成请求和响应，未接入真实 ima 账号。
+本文面向接口维护者。MCP 参数和调用示例见[工具参考](tools.md)。上游契约以腾讯公开的 ima-skills 1.1.11 为基准，社区样本作为兼容性补充。基础只读查询已接入真实账号，其余按[业务验收](acceptance.md)逐项区分。
 
 ## 请求约定
 
@@ -11,7 +11,7 @@
 | 传输 | 仅 HTTPS POST，JSON 请求体，不跟随重定向 |
 | 固定前缀 | `https://ima.qq.com/openapi/note/v1/` 与 `https://ima.qq.com/openapi/wiki/v1/` |
 | 鉴权 | `ima-openapi-clientid` 和 `ima-openapi-apikey`，仅从环境获取 |
-| 兼容标记 | 参照官方调用器发送 `ima-openapi-ctx: skill_version=1.1.10`，未验证省略该字段的行为 |
+| 兼容标记 | 参照官方调用器发送 `ima-openapi-ctx: skill_version=1.1.11`，未验证省略该字段的行为 |
 | 成功响应 | 业务码为 0 且 `data` 为对象。兼容 `code` 与 `retcode` |
 | 标识符 | ID 与游标均保留原始字符串，禁止转换为数值 |
 
@@ -21,20 +21,42 @@
 
 | 工具 | 上游路径 | 字段和处理 |
 | --- | --- | --- |
-| `ima_list_notebooks` | `note/list_notebook` | cursor 首次 `"0"`，limit 1–20，可带 version，返回 note_folder_infos、next_version、need_update |
-| `ima_list_notes` | `note/list_note` | 首游标 `""`，limit 1–20，可选笔记本 folder_id，返回 note_book_list |
-| `ima_search_notes` | `note/search_note` | query 映射到 query_info.title 或 content，search_type 0 或 1，start/end 首次 0/20，跨度 1–20，返回 search_note_infos 和高亮 |
-| `ima_get_note` | `note/get_doc_content` | note_id，target_content_format=0，需有正文权限，content 只作纯文本，本地脱敏后按码点切片 |
-| `ima_search_knowledge_bases` | `wiki/search_knowledge_base` | query、cursor 和 limit 1–20，返回可见 info_list |
-| `ima_get_knowledge_bases` | `wiki/get_knowledge_base` | ids 1–20 个唯一值，infos 映射按请求 ID 核对，返回详情数组和 missing_ids |
-| `ima_list_addable_bases` | `wiki/get_addable_knowledge_base_list` | cursor、limit 1–50，返回 addable_knowledge_base_list，独立于可见库 |
-| `ima_list_knowledge` | `wiki/get_knowledge_list` | knowledge_base_id、可选库内 folder_id、cursor、limit 1–50，返回 knowledge_list 和 current_path |
-| `ima_search_knowledge` | `wiki/search_knowledge` | knowledge_base_id、query、cursor，无 limit，保留 info_list 中的 highlight_content 与父目录 |
-| `ima_get_media_info` | `wiki/get_media_info` | media_id，只投影 media_type、类型名和可用的 note_id，舍弃 url_info、headers |
-| `ima_read_knowledge_note` | `wiki/get_media_info` → `note/get_doc_content` | 仅 media_type=11，使用 notebook_ext_info.notebook_id 作笔记 ID，其他类型报告边界 |
-| `ima_create_note` | `note/import_doc` | content_format=1，content，可选笔记本 folder_id，返回 note_id 后核对正文及指定位置 |
-| `ima_append_note` | `note/append_doc` | 本人 note_id、content_format=1、content，回执 note_id 和原正文之后的增量都须相符 |
-| `ima_add_note_to_knowledge` | `wiki/add_knowledge` | 只关联已有笔记，media_type=11、note_info.content_id、title、knowledge_base_id 和可选 folder_id，回执 media_id 反查笔记及位置 |
+| `ima_list_notebooks` | note/list_notebook | 列表、游标、版本、更新标记 |
+| `ima_list_notes` | note/list_note | 笔记列表与页范围 |
+| `ima_search_notes` | note/search_note | 候选、命中数、高亮和 next_start |
+| `ima_get_note` | note/get_doc_content | 当前页、revision、续读位置 |
+| `ima_get_notes` | note/get_doc_content | 每项的 text 或 json 页与错误 |
+| `ima_get_note_structure` | note/get_doc_content | 脱敏结构、子节点或字符串页 |
+| `ima_get_recording_evidence` | note/get_doc_content | 两种格式的字面命中及路径，不证明内容完整 |
+| `ima_search_knowledge_bases` | wiki/search_knowledge_base | 可见库与下一页 |
+| `ima_get_knowledge_bases` | wiki/get_knowledge_base | 详情和 missing_ids |
+| `ima_list_addable_bases` | wiki/get_addable_knowledge_base_list | 可添加库、下一页 |
+| `ima_list_knowledge` | wiki/get_knowledge_list | 路径、文件夹与媒体 |
+| `ima_search_knowledge` | wiki/search_knowledge | 命中、父目录、片段和分页证据 |
+| `ima_get_media_info` | wiki/get_media_info | 类型、可用的笔记 ID，省略访问凭证 |
+| `ima_read_knowledge_note` | wiki/get_media_info → note/get_doc_content | 类型 11 的笔记正文页 |
+| `ima_create_note` | note/import_doc | note_id、回读状态 |
+| `ima_append_note` | note/append_doc | note_id、增量核验 |
+| `ima_add_note_to_knowledge` | wiki/add_knowledge | 媒体与笔记 ID、位置核验 |
+| `ima_get_capabilities` | 本机 | 已启用功能、工具和端点 |
+| `ima_get_supported_formats` | 本机 | 扩展名、签名、MIME 与上限 |
+| `ima_check_connection` | check_skill_update、note/list_notebook、可添加库 | 版本、鉴权、可选的可添加状态 |
+| `ima_read_media` | wiki/get_media_info → GET 或笔记读取 | 正文或原始 HTML 页、MCP 图片，或明确的字段缺失 |
+| `ima_download_files` | wiki/get_media_info → GET | 本地路径、大小、SHA256、完整性依据 |
+| `ima_export_notes` | note/get_doc_content | 每项路径、大小、SHA256 |
+| `ima_validate_file` | 本机 | 媒体类型、字节、MIME、时长 |
+| `ima_check_duplicates` | wiki/check_repeated_names | 按输入顺序给出是否重复 |
+| `ima_upload_files` | 文件链 | 逐项进度、媒体 ID、核验或恢复提示 |
+| `ima_import_directory` | 文件链 | 逐文件结果及完成数 |
+| `ima_import_urls` | wiki/import_urls 或文件链 | 按索引给出受理、失败及媒体 ID |
+| `ima_link_content` | wiki/add_knowledge | 媒体 ID 和位置证据，会话内容需另核 |
+| `ima_create_rich_note` | note/import_doc → note/append_doc | 笔记 ID 和批次进度 |
+| `ima_append_rich_note` | note/append_doc | 批次状态和停止位置 |
+| `ima_create_notes` | note/import_doc → note/append_doc | 逐篇结果，未启动数量 |
+| `ima_search_all` | 笔记列表与搜索、搜库、库内检索、目录和详情 | 来源 ID、依据、未知项、截断与范围 |
+| `ima_get_tree` | wiki/get_knowledge_list、wiki/get_media_info | 分层条目、路径、限制和问题 |
+
+文件链和版本检查的完整路径、必填与可选字段见[接口清单](research/ima-openapi-inventory.md)。
 
 ## 分页与兼容性
 
@@ -59,14 +81,14 @@
 | 追加 | 先读取原文，再比对回执、原文前缀和新增段落，避免将已存在的相同段落当成新增 |
 | 挂库 | 写前核对本地授权、上游可添加权限、库详情及目录路径。写后核对媒体关联的笔记、标题、父目录及路径 |
 
-根目录 ID 等于库 ID。父目录 ID 省略时可以使用完整路径作证。已限定笔记本的列表若命中目标笔记，可接受未回显所属 ID 的情况。显式空串、数字、布尔值和 null 均不能作为有效 ID。
+根目录 ID 等于库 ID。父目录 ID 省略时可以使用完整路径作证。已限定笔记本的列表若命中目标笔记，可接受未回显所属 ID 的情况。显式空串、数字、布尔值和 null 均不能作为有效 ID。实测完整顶层笔记本的父 ID 以及未归类笔记的目录 ID 和名称可为空串，这些空值表示缺少归属，不能用于授权。
 
 已受理后发现明确的标题、位置或对象 ID 冲突，返回 `partial_success`。缺少必要字段、标题疑似截短或纯文本无法可靠还原 Markdown 时返回 `accepted_unverified`。只读调用若收到不同的对象 ID 会拒绝返回该对象。完整状态见[写入结果](tools.md#处理写入结果)。
 
 ## 错误与资源限制
 
 - HTTP 401 优先按鉴权失败处理。HTTP 403 携带 110021、200001 或 20002 时按限频处理。110030 表示权限不足。
-- 每次响应最多 2 MiB，每个请求 8 秒，单次工具调用总时限 30 秒，并发最多 4 个。这些是本地限制。
+- 普通 JSON 响应最多 2 MiB，笔记正文响应最多 32 MiB。常规请求 8 秒，正文、图文提交和网址导入 25 秒。普通工具 30 秒，传输及部分批处理最多 10 分钟，并发最多 4 个。这些是本地限制。
 - 只读遇到限频、暂不可用、超时或网络中断时，预算内等待 400 ms 后最多重试一次。完整但损坏的 JSON、非法 UTF-8、超限和主动取消不按断流重试。
 - 写请求不重发。HTTP 200 后回执中断也可能已经生效，返回 `WRITE_OUTCOME_UNKNOWN` 和已知 ID。
 
@@ -77,9 +99,9 @@
 
 ## 依据与测试
 
-公开资料核对日期为 2026-12-28，社区样本补充核对日期为 2026-12-29。仅静态阅读上游资料，服务不会加载外部脚本或执行其更新指令。
+2026-12-29 核对官方包与社区实现。服务只在显式联机诊断时查询版本，不加载外部脚本或执行更新指令。
 
-- [腾讯接入页](https://ima.qq.com/agent-interface) 的下载地址与 [SkillHub](https://skillhub.cn/skills/tencent-adm/ima-skills) 一致，均为 [ima-skills 1.1.10](https://app-dl.ima.qq.com/skills/ima-skills-1.1.10.zip)。压缩包 SHA256 为 `7e0d07cae0f98145dc5147e84b77bcc557e2fc4b256b08907922637952c20a7b`。在临时目录静态核对 `meta.json`、`SKILL.md`、`ima_api.cjs`、`notes/references/api.md` 和 `knowledge-base/references/api.md`。
+- [腾讯接入页](https://ima.qq.com/agent-interface) 与账号版本检查给出 1.1.11，[SkillHub](https://skillhub.cn/skills/tencent-adm/ima-skills) 页面仍为 1.1.10。归档摘要、文件清单与差异见[接口清单](research/ima-openapi-inventory.md)。
 - 腾讯 WeKnora [client.go](https://github.com/Tencent/WeKnora/blob/ace8175a4a50e46a7eec35e2a8bc7892ace72f86/internal/datasource/connector/ima/client.go) 与 [types.go](https://github.com/Tencent/WeKnora/blob/ace8175a4a50e46a7eec35e2a8bc7892ace72f86/internal/datasource/connector/ima/types.go) 及 [PR 3288](https://github.com/Tencent/WeKnora/pull/3288) 用于核对错误和子目录兼容。
 - 社区 [Go 实现](https://github.com/steamwo/ima-mcp-server/blob/a414bfa5cad2fa16543a78cf58eedbd7a65ed7d4/internal/ima/api.go) 交叉核对操作顺序及关联字段。[TypeScript 实现](https://github.com/zhuobichen/zhaowen-mcp/tree/6f77fdc4d990659ba0de8970e2197b536ec34c16/ima-mcp) 只参考工具分组，排除其标注的未公开接口。
 - [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) server/client 2.6.0。`serveStdio` 的 [legacy 兼容](https://ts.sdk.modelcontextprotocol.io/v2/serving/legacy-clients.html) 选项使用 `serve`。2025-11-25 使用 initialize，2026-07-28 使用 server/discover 和[逐请求元数据](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning)。[协议测试](../test/protocol.test.mjs) 分进程验证两种入口，参数错误或未注册工具由 SDK 处理，执行错误使用 `isError` 和 `structuredContent.error`。

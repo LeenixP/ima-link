@@ -158,7 +158,7 @@ codex mcp add ima_link -- node "$entry"
 | 列出服务 | `claude mcp list` | `codex mcp list` |
 | 检查工具发现 | 在会话输入 `/mcp` | 在新会话输入 `/mcp` |
 
-Claude Code 显示 `Pending approval` 时需先批准项目配置。Codex 的 `get` 和 `list` 可以确认注册信息，stdio 下的 `Auth: Unsupported` 表示服务不使用 MCP OAuth。请在会话中确认能看到 `ima_list_notebooks` 等 11 个只读工具。
+Claude Code 显示 `Pending approval` 时需先批准项目配置。Codex 的 `get` 和 `list` 可以确认注册信息，stdio 下的 `Auth: Unsupported` 表示服务不使用 MCP OAuth。请在会话中确认能看到 `ima_list_notebooks` 等 21 个默认只读工具。
 
 只有准备好让客户端接收笔记本信息后，才请求一次“列出我的笔记本名称和 ID”。若失败，按[排错指南](troubleshooting.md)检查。
 
@@ -166,7 +166,7 @@ Claude Code 显示 `Pending approval` 时需先批准项目配置。Codex 的 `g
 
 1. 在目标客户端的启动环境中设置 `IMA_READ_ONLY=false`。只有小写字符串 `false` 生效。
 2. 如需关联知识库，另设 `IMA_ALLOWED_BASE_IDS` 为目标库 ID，多个值用英文逗号分隔。留空时仍可新建和追加，无法挂库。通过 `ima_list_addable_bases` 查看上游权限，再确认哪些库可共享。
-3. 确认客户端转发策略变量，重启后检查工具总数是否为 14。
+3. 确认客户端转发策略变量，重启后用 `ima_get_capabilities` 核对。仅开启写入时 28 个工具，额外配置上传、下载目录并允许远程访问后共 34 个。
 
 **Claude Code** 用户级命令继承启动环境。使用项目配置时，在已有 `env` 中替换只读开关并增加白名单引用，保留凭证引用。
 
@@ -185,9 +185,11 @@ env_vars = ["IMA_OPENAPI_CLIENTID", "IMA_OPENAPI_APIKEY", "IMA_READ_ONLY", "IMA_
 
 挂库可能让其他成员读取笔记。请在客户端逐次确认写操作，并了解[如何核对写入结果](tools.md#处理写入结果)。
 
+更多权限和 Windows、Linux 目录示例见[文件与图文指南](media.md)。通过 `IMA_TOOLS` 传入允许注册的工具名列表只会缩小可见范围。例如只转发 `ima_list_notebooks,ima_list_notes`，只开放两个入口。工具筛选不限制组合工具内部调用的读取端点。
+
 ## 撤销权限
 
-**恢复只读**时清除两项写入策略变量，恢复只读模板，重启并确认只剩 11 个工具。仅清空白名单不会关闭新建或追加。
+**恢复只读**时清除两项写入策略变量，清除目录、远程访问与原件读取变量，恢复只读模板，重启并确认默认 21 个工具。仅清空白名单不会关闭新建或追加。
 
 **移除服务**时只执行匹配当前注册方式的一行，也可以直接删除相应的配置条目。
 
@@ -203,4 +205,4 @@ codex mcp remove ima_link
 
 参考 [Claude Code MCP](https://code.claude.com/docs/en/mcp)、[Codex MCP](https://developers.openai.com/codex/mcp/)、[Codex App Server](https://developers.openai.com/codex/app-server/)。
 
-历史验证环境为 Windows、Node.js 24.15.0、隔离配置。使用本地 `dist/cli.js` 验证 Claude Code 2.1.317 和 Codex CLI 0.180.0-alpha.5.1 的添加、查询、移除及工具发现。Claude Code 通过连接检查观察 `tools/list`，Codex 通过本地 App Server 的 `mcpServerStatus/list` 读取工具清单。两者无凭证时均发现 11 个只读工具，显式开写时均发现 14 个工具。未登录账户、访问真实 ima、执行写入或运行候选 npm 包。macOS 和 Linux 命令未在对应系统实测。
+本轮在 Windows 隔离配置中使用 Claude Code 2.1.317 和 Codex CLI 0.178.0，分别验证默认 21、完整 34 和限定 2 个工具的发现。均观察到 2026-07-28 协议的发现请求和工具清单，未让客户端模型调用私人资料。真实账号的只读查询另由 SDK 子进程执行，见[验证报告](acceptance.md)。

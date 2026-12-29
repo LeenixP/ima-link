@@ -20,7 +20,7 @@
 | `NOT_CONFIGURED` | 检查启动进程是否同时拿到两项凭证。空值和未展开的占位符均无效 |
 | `AUTH_FAILED` | 检查 Client ID 和 API Key 是否匹配、已撤销或过期 |
 | `PERMISSION_DENIED` | 用有权限的账号核对资料可见性。能看到知识库不代表能读取其中所有笔记 |
-| `UNSUPPORTED_MEDIA` | 仅笔记可以读取正文。其他媒体请在 ima 客户端打开 |
+| `UNSUPPORTED_MEDIA` | 库内笔记工具仅接受类型 11。其他资料尝试 `ima_read_media`，二进制原件用 `ima_download_files` |
 | `IDENTITY_CONFLICT` | 回显的 ID 不匹配。停止处理，重新查询原始目标 |
 | `INVALID_CURSOR` / `PAGE_LIMIT` | 从首屏重新定位，缩小查询范围。不要自行拼接游标 |
 | `OFFSET_RANGE` | 笔记可能已编辑，从偏移量 0 重读 |
@@ -28,7 +28,7 @@
 | `TIMEOUT` / `NETWORK` / `UPSTREAM_UNAVAILABLE` | 检查网络及上游状态。读取在预算内最多重试一次 |
 | `RESPONSE_TOO_LARGE` | 缩小列表范围。正文分段发生在本地，调小 `max_chars` 无法绕过上游单次响应大小限制 |
 
-`doctor` 不联网。即使 `configured=true`，也不能证明凭证通过了上游验证。请勿在工单中粘贴环境变量值。
+`doctor` 默认不联网。`doctor --online` 显式验证账号。即使 `configured=true`，也不能证明凭证通过了上游验证。请勿在工单中粘贴环境变量值。
 
 ## 搜索结果不完整
 
@@ -38,9 +38,17 @@
 
 ## 没有写工具或关联被拒绝
 
-默认只开放 11 个只读工具。确认客户端实际转发了 `IMA_READ_ONLY=false`。Claude Code 项目只读模板显式设置了 `true`，仅修改父进程变量不会生效。
+默认只开放 21 个只读工具。确认客户端实际转发了 `IMA_READ_ONLY=false`。Claude Code 项目只读模板显式设置了 `true`，仅修改父进程变量不会生效。
 
-`BASE_NOT_ALLOWED` 时依次核对本地白名单、`ima_list_addable_bases`、库详情及目录路径。白名单只管理关联权限。恢复只读请按[撤销权限](clients.md#撤销权限)操作。
+`BASE_NOT_ALLOWED` 时依次核对本地白名单、`ima_list_addable_bases`、库详情及目录路径。白名单适用于挂库、上传和 URL 导入。恢复只读请按[撤销权限](clients.md#撤销权限)操作。
+
+## 原件或速记未能读取
+
+- `NO_ORIGINAL` 表示具体媒体没有可用访问地址，`FIELD_UNAVAILABLE` 表示该次响应未提供指定字段。请分别记录权限、媒体类型与时间。
+- `URL_DENIED`、`REMOTE_HTTP` 或 `UNEXPECTED_HTML` 时检查公网 HTTPS、重定向及登录页。禁止将带签名的链接或敏感头粘贴到聊天。
+- `FILE_EXISTS` 请更换输出名。断流或完整性错误会清理未完成文件，再按同一媒体 ID 重新下载。上传结果未知时不适用。
+- `PATH_DENIED` 时核对独立目录、符号链接、硬链接、隐藏文件及 Windows 特殊名称。下载目录必须支持硬链接。
+- `NOTE_CHANGED` 请从头读取。手机端看得到原文时，分别对照格式 0 和 2，见[速记核对方法](research/ima-ai-recording.md)。
 
 ## 写入后没有收到明确结果
 
