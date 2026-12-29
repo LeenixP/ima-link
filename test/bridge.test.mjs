@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { config } from "../dist/config.js";
 import { Api } from "../dist/http.js";
-import { openInput } from "../dist/files.js";
+import { listInputs, openInput, saveOutput } from "../dist/files.js";
 import { capabilities, tools } from "../dist/server.js";
 import { remoteBytes } from "../dist/network.js";
 import { auth, write, ok, end, setup, interrupted } from "./fixture.mjs";
@@ -157,6 +157,44 @@ test("公网来源必须使用 HTTPS、全部地址合法、固定解析结果�
     await assert.rejects(remoteBytes(api, url, 123), { code: "URL_DENIED" });
   }
   assert.equal(connected, 1);
+});
+
+test("临时目录保留启动环境的路径拼写，规范列举结果可重新打开，短名称不能掩盖目录链接", async (t) => {
+  // A Windows runner may provide e.g. RUNNER~1 in TEMP. Keep the original
+  // spelling in the configured roots as well as the MCP caller's path.
+  const root = await mkdtemp(join(tmpdir(), "ima-root-"));
+  t.after(() => rm(root, { recursive: true, force: true, maxRetries: 3 }));
+  const input = join(root, "合法 输入");
+  const output = join(root, "受控 输出");
+  await mkdir(input);
+  await mkdir(output);
+  await writeFile(join(input, "read.txt"), "sample");
+  const ctx = (path) =>
+    new Api(
+      config({ ...env, IMA_UPLOAD_ROOT: path, IMA_DOWNLOAD_ROOT: output }),
+      new AbortController().signal,
+    );
+  const api = ctx(input);
+  const files = await listInputs(api, ".");
+  assert.equal(files.length, 1);
+  for (const file of [files[0], join(input, "read.txt"), "read.txt"]) {
+    const handle = await openInput(api, file);
+    try {
+      assert.equal(await handle.readFile("utf8"), "sample");
+    } finally {
+      await handle.close();
+    }
+  }
+  const saved = await saveOutput(api, "写入.txt", async (file) => {
+    await file.writeFile("sample");
+    return { ok: true };
+  });
+  assert.equal(saved.path, join(output, "写入.txt"));
+  const alias = join(root, "RUNNER~1");
+  await symlink(input, alias, "junction");
+  await assert.rejects(openInput(ctx(alias), "read.txt"), { code: "PATH_DENIED" });
+  await assert.rejects(openInput(ctx(tmpdir()), join(input, "read.txt")), { code: "PATH_DENIED" });
+  await assert.rejects(openInput(ctx(await realpath(tmpdir())), files[0]), { code: "PATH_DENIED" });
 });
 
 test("原文、简介和解析分离，临时头和签名 URL 不进入结果", async () => {

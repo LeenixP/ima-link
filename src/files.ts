@@ -38,10 +38,38 @@ export function fileName(name: string) {
 async function rootPath(root: string) {
   if (!root || !isAbsolute(root) || /^[/\\]{2}/.test(root)) denied();
   const path = resolve(root);
-  if (path === parse(path).root || path === resolve(homedir()) || path === resolve(tmpdir())) denied();
+  if (path === parse(path).root) denied();
   const actual = await realpath(path).catch(denied);
-  if (relative(path, actual) !== "" || !(await lstat(path)).isDirectory()) denied();
-  return path;
+  if (relative(path, actual) !== "") {
+    // Windows TEMP can contain an NTFS 8.3 alias (e.g. RUNNER~1).
+    // Only allow expansion of aliases in the explicitly configured root,
+    // never a junction, a changed volume, or an alias inside a user path.
+    if (process.platform !== "win32") denied();
+    const parts = path.split(sep);
+    const expanded = actual.split(sep);
+    if (parts.length !== expanded.length || parts[0] !== expanded[0]) denied();
+    let prefix = parse(path).root;
+    for (const [index, part] of parts.entries()) {
+      if (index === 0) continue;
+      if (
+        part.toLowerCase() !== expanded[index]?.toLowerCase() &&
+        !/^[^~.]{1,6}~\d{1,6}(?:\.[^.]{1,3})?$/u.test(part)
+      )
+        denied();
+      prefix = join(prefix, part);
+      const stat = await lstat(prefix).catch(denied);
+      if (!stat.isDirectory() || stat.isSymbolicLink()) denied();
+    }
+  }
+  if (!(await lstat(path).catch(denied)).isDirectory()) denied();
+  for (const reserved of [homedir(), tmpdir()]) {
+    if (
+      !relative(path, resolve(reserved)) ||
+      !relative(actual, await realpath(reserved).catch(() => resolve(reserved)))
+    )
+      denied();
+  }
+  return actual;
 }
 
 async function inputPath(api: Api, path: string, dir = false) {
@@ -49,8 +77,13 @@ async function inputPath(api: Api, path: string, dir = false) {
     throw new Failure("LOCAL_READ_DISABLED", "未授权本地文件读取。");
   if (/^[/\\]{2}|(?:^|[/\\])\.\.(?:[/\\]|$)|^[A-Za-z]:(?![/\\])/.test(path)) denied();
   const root = await rootPath(api.cfg.uploadRoot);
-  const rel = relative(root, resolve(root, path));
-  if ((!rel && !dir) || isAbsolute(rel)) denied();
+  const configured = resolve(api.cfg.uploadRoot);
+  const supplied = resolve(configured, path);
+  // Directory listings return canonical paths even for an 8.3 configured root.
+  const outside = (value: string) => isAbsolute(value) || value === ".." || value.startsWith(".." + sep);
+  const fromConfig = relative(configured, supplied);
+  const rel = outside(fromConfig) ? relative(root, supplied) : fromConfig;
+  if (outside(rel) || (!rel && !dir)) denied();
   let current = root;
   if (rel)
     for (const part of rel.split(sep)) {
@@ -148,7 +181,8 @@ export async function saveOutput<T>(api: Api, name: string, write: (file: FileHa
       await file.close();
     }
     api.signal.throwIfAborted();
-    if ((await rootPath(root)) !== root || relative(stage, await realpath(stage)) !== "") denied();
+    if ((await rootPath(api.cfg.downloadRoot)) !== root || relative(stage, await realpath(stage)) !== "")
+      denied();
     await link(stage, output).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "EEXIST") throw new Failure("FILE_EXISTS", "同名文件已存在，未覆盖。");
       throw new Failure("SAVE_FAILED", "当前目录不支持安全保存，请检查文件系统和权限。");
@@ -161,5 +195,9 @@ export async function saveOutput<T>(api: Api, name: string, write: (file: FileHa
       cleanup_failed = true;
     });
   }
-  return { path: output, ...result, ...(cleanup_failed ? { cleanup_failed: true } : {}) };
+  return {
+    path: join(resolve(api.cfg.downloadRoot), name),
+    ...result,
+    ...(cleanup_failed ? { cleanup_failed: true } : {}),
+  };
 }
