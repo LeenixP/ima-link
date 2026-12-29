@@ -11,7 +11,7 @@
 
 ## 公开契约与对应测试
 
-仅发送 HTTPS POST JSON 到 `https://ima.qq.com/openapi/{note|wiki}/v1/`。两份 API 文档明确要求 `ima-openapi-clientid`、`ima-openapi-apikey` 和 JSON Content-Type。官方调用器还发送 `ima-openapi-ctx: skill_version=1.1.10`，本项目沿用该兼容标记，未实测省略它的行为。只接受成功业务码和对象 `data`。列表均保留 `is_end`，有游标的端点保留 `next_cursor`。ID 与游标始终为字符串。
+仅发送 HTTPS POST JSON 到 `https://ima.qq.com/openapi/{note|wiki}/v1/`。两份 API 文档明确要求 `ima-openapi-clientid`、`ima-openapi-apikey` 和 JSON Content-Type。官方调用器还发送 `ima-openapi-ctx: skill_version=1.1.10`，本项目沿用该兼容标记，未实测省略它的行为。只接受成功业务码和对象 `data`。列表保留上游提供的 `is_end` 和 `next_cursor`，库内检索缺少分页信息时按下文处理。ID 与游标始终为字符串。
 
 | MCP 工具 | 官方路径 | 输入、分页、权限与结果 | 合成测试 |
 | --- | --- | --- | --- |
@@ -31,6 +31,15 @@
 | `ima_add_note_to_knowledge` | `wiki/add_knowledge` | 只关联已有笔记，media_type=11、note_info.content_id、title、knowledge_base_id 和可选 folder_id，回执 media_id 反查笔记及位置 | B |
 
 “读”、A 和 C 见 [读取测试](../test/read.test.mjs)，B 及写入故障见 [写入测试](../test/write.test.mjs)。公共请求头、正文、限频、资源限额及异常另见 [传输测试](../test/http.test.mjs)。
+
+## 2026-12-29 社区样本与本地回归
+
+以下兼容行为来自固定版本的公开样本，按合成数据复现，未接入真实账号。官方请求参数仍遵循上表。
+
+- [learn-pace 检索报告](https://github.com/kms9/learn-pace/blob/41cfdb8e35832963e8f363b7442e373ed4c09b91/docs/evaluation/ima-openapi-poc-report-v0.5.md#L29) 与 [Learnima 分页记录](https://github.com/Learnima/ima-skills/blob/cd331db650267bc8d8acdec57cb380be344c75f7/skills/nbder-ima-skill/knowledge-base/references/api.md#L110) 均观察到仅含 `info_list` 的响应。仅 `search_knowledge` 在两个分页字段同时缺失时返回 `pagination: "not_provided"`，保留空列表或命中条目，不补写结束标记或游标。此时停止翻页，无法判断结果是否完整。分页字段存在时继续校验，缺少有效下一页游标或游标重复时拒绝继续。见 [检索回归](../test/read.test.mjs)。
+- [Learnima 错误码记录](https://github.com/Learnima/ima-skills/blob/cd331db650267bc8d8acdec57cb380be344c75f7/skills/nbder-ima-skill/knowledge-base/references/api.md#L811) 和 [learn-pace 媒体访问报告](https://github.com/kms9/learn-pace/blob/41cfdb8e35832963e8f363b7442e373ed4c09b91/docs/evaluation/ima-openapi-poc-report-v0.5.md#L44) 补充了 `200002`（凭证被拒）和 `220030`（资料访问被拒）。对 `code` 和 `retcode` 均生效。HTTP 200 或 403 携带前者时返回 `AUTH_FAILED`，HTTP 200 携带后者时返回 `PERMISSION_DENIED`，均不重试或透传原始错误体。
+- HTTP 200 后读取响应流中断按网络故障处理，读取在原有预算内最多再试一次，完整但损坏的 JSON、非法 UTF-8、超限或主动取消不走断流重试。写入回执中断时返回 `WRITE_OUTCOME_UNKNOWN` 及已知 ID。见 [传输测试](../test/http.test.mjs) 和 [写入测试](../test/write.test.mjs)。
+- 签名链接在正文分段前隐藏。查询参数中的中文和成对括号随链接一并隐藏，保留外部 Markdown 分隔符和相邻正文。见 [脱敏与续读测试](../test/redaction.test.mjs)。
 
 ## 兼容策略和未实测边界
 

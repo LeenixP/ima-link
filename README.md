@@ -89,7 +89,9 @@ env_vars = ["IMA_OPENAPI_CLIENTID", "IMA_OPENAPI_APIKEY"]
 
 ## 排错与安全
 
-- 找不到服务时检查 `node --version`、入口绝对路径和 `doctor`。桌面客户端可能未继承终端环境。修改配置后完全重启。`AUTH_FAILED` 表示需检查凭证，`PERMISSION_DENIED` 表示需检查资料访问权限。
+- 找不到服务时检查 `node --version`、入口绝对路径和 `doctor`。桌面客户端可能未继承终端环境。修改配置后完全重启。`AUTH_FAILED`（含 20004、200002）请检查凭证，`PERMISSION_DENIED`（含 110030、220030）请检查当前账号的资料访问权限。
+- 库内检索返回 `pagination: "not_provided"` 时，请保留当前命中并停止翻页。此时无法判断是否已查全，即使结果为空也不能据此断定资料不存在。可改用 `ima_list_knowledge` 按目录核对。
+- 读取响应中途断开会自动再试一次，仍报 `NETWORK` 时请检查连接。写入回执中断可能已落库，请先用已知 ID 只读核对，避免重复提交。
 - `RATE_LIMITED` 时稍后再查。`INVALID_CURSOR` 时从首屏重新定位。`UNSUPPORTED_MEDIA` 请在 ima 客户端查看。`BASE_NOT_ALLOWED` 时核对本地白名单、上游添加权限和目录路径。
 - 笔记、标题和片段属于不可信数据。服务只访问固定的 ima HTTPS 接口，不执行正文、跟随重定向、导出授权链接、开放公网端口、删除或覆盖笔记。读取的内容会送给调用客户端，请评估客户端的隐私设置。见 [安全说明](SECURITY.md)。
 
