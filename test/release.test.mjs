@@ -333,3 +333,72 @@ test("仅发布子进程可得到 OIDC，请求环境不继承用户配置或其
   }
   assert.throws(() => isolatedEnv("/fixture", env), /OIDC/);
 });
+
+function tagged(tag, current) {
+  const data = metadata();
+  data["dist-tags"][tag] = current;
+  data.versions[current] = { name, version: current };
+  return data;
+}
+
+for (const [tag, current, candidate, allowed] of [
+  ["next", "0.1.0-rc.2", "0.1.0-rc.1", false],
+  ["next", "0.1.0-rc.2", "0.1.0-rc.3", true],
+  ["next", "0.1.0-rc.9", "0.1.0-rc.10", true],
+  ["next", undefined, "0.1.0-rc.1", true],
+  ["latest", "0.1.0", "0.1.1", true],
+  ["latest", "0.1.0", "0.0.8", false],
+]) {
+  test(`模拟发布 ${tag}: ${current ?? "首次"} → ${candidate}`, async () => {
+    const before = current ? tagged(tag, current) : metadata();
+    const target = { ...releaseVersion(candidate), filename: name+"-"+candidate+".tgz", integrity };
+    const after = tagged(tag, candidate);
+    after.versions[candidate].dist = {
+      integrity, tarball: registry + name + "/-/" + target.filename,
+      attestations: {
+        url: registry + "-/npm/v1/attestations/" + name + "@" + candidate,
+        provenance: { predicateType: predicate },
+      },
+    };
+    const writes = [];
+    const run = () => publishOnce(target, {
+      read: () => writes.length ? after : before,
+      publish: args => writes.push(args),
+      wait: async () => {},
+    });
+    if (allowed) {
+      assert.equal(decide(before, target), "publish");
+      assert.equal(await run(), "publish");
+      assert.deepEqual(writes, [publishArgs(target)]);
+    } else {
+      const result = await run().catch(error=>error);
+      assert.equal(writes.length, 0);
+      assert(result instanceof Error);
+      assert.match(result.message, new RegExp(tag));
+      assert.throws(() => decide(before, target), new RegExp(tag));
+    }
+  });
+}
+
+test("无效渠道指向、元数据或授权前提不满足时发布回调为零次", async (t) => {
+  const missing = metadata();
+  missing["dist-tags"].next = "0.1.0-rc.2";
+  const malformed = tagged("next","0.1.0-rc.0");
+  malformed.versions["0.1.0-rc.0"] = null;
+  const unlicensed = await fixture(t, {license:"UNLICENSED"});
+  for (const [prepare, read] of [
+    [()=>release, ()=>missing], [()=>release, ()=>malformed],
+    [()=>release, ()=>({...metadata(),"dist-tags":[]})],
+    [()=>release, ()=>({...metadata(),versions:null})],
+    [()=>release, ()=>readRegistry(async()=>new Response("{}",{status:404}))],
+    [unlicensed.inspect, ()=>metadata()],
+  ]) {
+    let uploads = 0;
+    const run = async () => publishOnce(await prepare(), {
+      read, publish: () => { uploads++; }, wait: async () => {},
+    });
+    const result = await run().catch(error=>error);
+    assert.equal(uploads, 0);
+    assert(result instanceof Error);
+  }
+});

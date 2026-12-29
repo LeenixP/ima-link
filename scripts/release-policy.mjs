@@ -159,7 +159,9 @@ export function decide(metadata, release) {
   requireCheck(
     metadata?.name === name && versions && typeof versions === "object" && !Array.isArray(versions) &&
     Object.keys(versions).length > 0 && tags && typeof tags === "object" && !Array.isArray(tags) &&
-    Object.values(tags).some((value) => typeof value === "string" && Object.hasOwn(versions, value)),
+    Object.keys(tags).length > 0 &&
+    Object.values(tags).every((value) => typeof value === "string" && Object.hasOwn(versions, value) &&
+      versions[value]?.name === name && versions[value].version === value),
     "无法确认已有公共包，先由维护者核对包名、归属和首发状态",
   );
   if (Object.hasOwn(versions, version)) {
@@ -170,9 +172,9 @@ export function decide(metadata, release) {
     );
     return "existing";
   }
-  if (tag === "latest" && Object.hasOwn(tags, "latest")) {
-    const latest = releaseVersion(tags.latest).version;
-    requireCheck(Object.hasOwn(versions, latest) && semver.gt(version, latest), "拒绝降低 latest 或覆盖异常标签");
+  if (Object.hasOwn(tags, tag)) {
+    const current = releaseVersion(tags[tag]).version;
+    requireCheck(semver.gt(version, current), `拒绝降低 ${tag} 或覆盖异常标签`);
   }
   return "publish";
 }
