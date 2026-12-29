@@ -2,11 +2,13 @@ import * as z from "zod";
 import { type Api, type Fields, Failure, invalid, record } from "./http.js";
 import {
   baseId,
+  checkEcho,
   cursor,
   folderId,
   identifier,
   limit,
   mediaId,
+  optionalId,
   page,
   query,
   records,
@@ -53,14 +55,15 @@ export async function addable(api: Api, input: { cursor: string; limit: number }
 function entry(item: Fields) {
   const type = item.media_type;
   if (type !== undefined && (typeof type !== "number" || !Number.isInteger(type))) invalid();
-  const parent_folder_id = item.parent_folder_id ? identifier(item.parent_folder_id) : undefined;
+  const parent_folder_id = optionalId(item.parent_folder_id);
   const highlight_content = item.highlight_content === undefined ? undefined : string(item.highlight_content);
   const common = { parent_folder_id, highlight_content, media_type: type };
-  if (type === 99 || (item.folder_id && item.name && type === undefined)) {
-    const folder_id = identifier(alias(item.folder_id, item.media_id));
+  const explicitFolder = optionalId(item.folder_id);
+  if (type === 99 || (explicitFolder !== undefined && item.name && type === undefined)) {
+    const folder_id = alias(explicitFolder, optionalId(item.media_id));
     return { ...common, kind: "folder" as const, folder_id, name: alias(item.name, item.title) };
   }
-  if (item.folder_id && item.name) invalid();
+  if (explicitFolder !== undefined && item.name) invalid();
   return {
     ...common,
     kind: "media" as const,
@@ -74,7 +77,7 @@ export async function directory(
   input: { knowledge_base_id: string; folder_id?: string; cursor: string; limit: number },
 ) {
   const data = await api.post("get_knowledge_list", input);
-  if (data.knowledge_base_id !== undefined && data.knowledge_base_id !== input.knowledge_base_id) invalid();
+  checkEcho(data.knowledge_base_id, input.knowledge_base_id);
   return {
     ...page(data, input.cursor),
     knowledge_list: records(data.knowledge_list).map(entry),
@@ -92,19 +95,15 @@ export async function directory(
 export async function media(api: Api, { media_id }: { media_id: string }) {
   const data = await api.post("get_media_info", { media_id });
   const type = data.media_type;
-  if (
-    (data.media_id !== undefined && data.media_id !== media_id) ||
-    typeof type !== "number" ||
-    !Number.isInteger(type)
-  )
-    invalid();
+  checkEcho(data.media_id, media_id);
+  if (typeof type !== "number" || !Number.isInteger(type)) invalid();
   const note_id = type === 11 ? identifier(record(data.notebook_ext_info).notebook_id) : undefined;
   return {
     media_id,
     media_type: type,
     note_id,
-    knowledge_base_id: data.knowledge_base_id === undefined ? undefined : identifier(data.knowledge_base_id),
-    parent_folder_id: data.parent_folder_id === undefined ? undefined : identifier(data.parent_folder_id),
+    knowledge_base_id: optionalId(data.knowledge_base_id),
+    parent_folder_id: optionalId(data.parent_folder_id),
     type_name:
       type === 11 ? "笔记" : type === 1 ? "PDF" : type === 2 ? "网页" : type === 6 ? "微信文章" : "其他媒体",
   };

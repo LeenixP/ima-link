@@ -244,3 +244,23 @@ test("冲突或缺失字段不会被猜测，重复或缺失游标立即停止",
     ok({ ...end, knowledge_list: [{ media_type: 99, media_id: "a", folder_id: "b", title: "n" }] }),
   ).error("INVALID_RESPONSE", "list_knowledge", kb);
 });
+
+test("目录和笔记本的可选 ID 只接受省略或原始有效字符串", async () => {
+  for (const parent_folder_id of [false, 0, null, ""]) {
+    await setup(() => ok({ ...end, knowledge_list: [{ ...media, parent_folder_id }] })).error(
+      "INVALID_RESPONSE",
+      "list_knowledge",
+      kb,
+    );
+    await setup(() => ok({ ...end, note_folder_infos: [{ ...book, parent_folder_id }] })).error(
+      "INVALID_RESPONSE",
+      "list_notebooks",
+    );
+  }
+  for (const folder_id of ["0", "000089019992547409931234", undefined]) {
+    const { run } = setup(() =>
+      ok({ ...end, note_book_list: [{ note_id: note, title, note_ext_info: { folder_id } }] }),
+    );
+    assert.equal((await run("list_notes")).note_book_list[0].folder_id, folder_id);
+  }
+});

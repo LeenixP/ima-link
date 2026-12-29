@@ -33,6 +33,16 @@ export function identifier(value: unknown) {
   if (!result.success) invalid();
   return result.data;
 }
+export function optionalId(value: unknown) {
+  return value === undefined ? undefined : identifier(value);
+}
+// The API need not echo the requested ID. A different valid ID is affirmative
+// evidence of a conflict, unlike a missing or malformed response.
+export function checkEcho(value: unknown, expected: string) {
+  const actual = optionalId(value);
+  if (actual !== undefined && actual !== expected)
+    throw new Failure("IDENTITY_CONFLICT", "回读对象 ID 与请求不一致，请按原 ID 核对。");
+}
 export function records(value: unknown) {
   if (!Array.isArray(value)) invalid();
   return value.map(record);

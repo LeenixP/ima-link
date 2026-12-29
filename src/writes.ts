@@ -61,10 +61,11 @@ async function submit(
     const evidence = await check(parsed.data);
     return evidence.status === "verified" ? { ...result, ...evidence } : { ...result, ...evidence, recovery };
   } catch (error) {
+    const conflict = error instanceof Failure && error.code === "IDENTITY_CONFLICT";
     return {
       ...result,
       recovery,
-      ...uncertain("已受理，回读未完成"),
+      ...(conflict ? partial(error.message) : uncertain("已受理，回读未完成")),
       reason_code: error instanceof Failure ? error.code : "READ_FAILED",
     };
   }
@@ -94,7 +95,7 @@ async function create(api: Api, input: { content: string; folder_id?: string }) 
         (cursor) => listNotes(api, { folder_id, cursor, limit: 20 }),
         (page) => {
           const items = page.note_book_list.filter((n) => n.note_id === note_id);
-          conflict = items.some((n) => n.folder_id && n.folder_id !== folder_id);
+          conflict = items.some((n) => n.folder_id !== undefined && n.folder_id !== folder_id);
           return items.length > 0;
         },
       );
@@ -127,10 +128,24 @@ function location(page: Listing, target: Target) {
     ids[0] !== root ||
     ids.at(-1) !== parent ||
     new Set(ids).size !== ids.length ||
-    path.some((p, i) => i > 0 && p.parent_folder_id && p.parent_folder_id !== ids[i - 1])
+    path.some((p, i) => i > 0 && p.parent_folder_id !== undefined && p.parent_folder_id !== ids[i - 1])
   )
     return undefined;
   return ids;
+}
+
+function titleEvidence(expected: string, observed: string) {
+  if (observed === expected) return undefined;
+  const text = observed.trim().normalize();
+  const prefix = text.replace(/(?:\.{2,3}|…)$/, "");
+  if (
+    !text ||
+    text === expected.normalize() ||
+    (prefix !== text && expected.startsWith(prefix)) ||
+    (text.startsWith(expected) && /^_\d{12}_\d+\.?$/.test(text.slice(expected.length)))
+  )
+    return uncertain("目录标题为空或可能经过转换，无法确认完整标题");
+  return partial("目录标题与提交标题冲突");
 }
 
 async function link(api: Api, input: Target & { note_id: string; title: string }) {
@@ -160,24 +175,40 @@ async function link(api: Api, input: Target & { note_id: string; title: string }
         (info.parent_folder_id !== undefined && info.parent_folder_id !== (folder_id ?? knowledge_base_id))
       )
         return partial("媒体归属与目标位置冲突");
-      let conflict = false;
+      let issue: ReturnType<typeof titleEvidence>;
       const found = await findPage(list, (page) => {
-        const current = location(page, target);
-        if (!current || JSON.stringify(current) !== JSON.stringify(path)) {
-          conflict = true;
+        if (!page.current_path) {
+          issue = uncertain("目录缺少路径信息");
           return true;
         }
+        const current = location(page, target);
+        if (!current || JSON.stringify(current) !== JSON.stringify(path)) {
+          issue = partial("目录路径与挂库目标冲突");
+          return true;
+        }
+        let matched = false;
         for (const item of page.knowledge_list) {
           if (item.kind !== "media" || item.media_id !== media_id) continue;
+          matched = true;
           if (
-            item.parent_folder_id !== (folder_id ?? knowledge_base_id) ||
+            (item.parent_folder_id !== undefined &&
+              item.parent_folder_id !== (folder_id ?? knowledge_base_id)) ||
             (item.media_type !== undefined && item.media_type !== 11)
-          )
-            conflict = true;
+          ) {
+            issue = partial("父目录或媒体类型冲突");
+            return true;
+          }
+          const titleIssue = titleEvidence(title, item.title);
+          if (titleIssue?.status === "partial_success") {
+            issue = titleIssue;
+            return true;
+          }
+          issue ??= titleIssue;
+          if (item.parent_folder_id === undefined) issue ??= uncertain("未返回条目的父目录");
         }
-        return page.knowledge_list.some((item) => item.kind === "media" && item.media_id === media_id);
+        return matched;
       });
-      if (conflict) return partial("库、目录路径或父目录冲突，需人工核对");
+      if (issue) return issue;
       return found ? { ...verified, path } : uncertain("目录内尚未查到返回的媒体 ID");
     },
   );

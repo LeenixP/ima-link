@@ -304,3 +304,206 @@ test("网络故障、5xx、超时和异常回执不重发，结果未知保留�
   const r = await queue([ok({})]).run("create_note", { content });
   assert.equal(r.status, "accepted_unverified");
 });
+
+const malformed = [false, 0, null, ""];
+const count = (calls, endpoint) => calls.filter((r) => r.endpoint === endpoint).length;
+for (const value of [...malformed, "kb", "other", undefined]) {
+  test(`挂库预检 parent_folder_id=${JSON.stringify(value)}，实际提交次数`, async () => {
+    const { calls, call } = queue([
+      allow(),
+      details(),
+      list([], [root, { ...dir, parent_folder_id: value }]),
+      ok({ media_id }),
+      info(),
+      list([entry]),
+    ]);
+    const result = await call("add_note_to_knowledge", link);
+    const valid = value === "kb" || value === undefined;
+    assert.equal(count(calls, "add_knowledge"), valid ? 1 : 0);
+    assert.equal(result.isError, !valid);
+    if (valid) assert.equal(result.structuredContent.status, "verified");
+    else
+      assert.equal(
+        result.structuredContent.error.code,
+        value === "other" ? "BASE_NOT_ALLOWED" : "INVALID_RESPONSE",
+      );
+  });
+}
+for (const value of [...malformed, "book", "other", undefined]) {
+  test(`新建回读 folder_id=${JSON.stringify(value)}，保留已知 ID 且不补写`, async () => {
+    const { run, calls } = queue([
+      ok({ note_id }),
+      ok({ content }),
+      ok({ ...end, note_book_list: [{ note_id, title, note_ext_info: { folder_id: value } }] }),
+    ]);
+    const result = await run("create_note", { content, folder_id: "book" });
+    const status = malformed.includes(value)
+      ? "accepted_unverified"
+      : value === "other"
+        ? "partial_success"
+        : "verified";
+    assert.deepEqual(
+      calls.map((r) => r.endpoint),
+      ["import_doc", "get_doc_content", "list_note"],
+    );
+    assert.equal(result.note_id, note_id);
+    assert.equal(result.folder_id, "book");
+    assert.equal(result.status, status);
+    if (status !== "verified") assert(result.recovery);
+  });
+}
+test("字符串零与前导零 ID 贯穿挂库证据链", async () => {
+  const id = "00090071992547409939999";
+  const chain = [
+    { ...root, folder_id: "0" },
+    { ...dir, folder_id: id, parent_folder_id: "0" },
+  ];
+  const zero = { id: "0", name: base.name };
+  const replies = [
+    ok({ ...end, addable_knowledge_base_list: [zero] }),
+    ok({ infos: { 0: zero } }),
+    list([], chain),
+    ok({ media_id }),
+    info(),
+    list([{ ...entry, parent_folder_id: id }], chain),
+  ];
+  const { run, calls } = setup(() => replies.shift(), { ...write, IMA_ALLOWED_BASE_IDS: "0" });
+  const result = await run("add_note_to_knowledge", { ...link, knowledge_base_id: "0", folder_id: id });
+  assert.equal(count(calls, "add_knowledge"), 1);
+  assert.equal(calls[3].body.folder_id, id);
+  assert.equal(calls[3].body.knowledge_base_id, "0");
+  assert.equal(result.status, "verified");
+  assert.deepEqual(result.path, ["0", id]);
+});
+
+function checkLinkEvidence(result, calls, status) {
+  assert.equal(count(calls, "add_knowledge"), 1);
+  assert.equal(result.note_id, note_id);
+  assert.equal(result.media_id, media_id);
+  assert.equal(result.knowledge_base_id, target.knowledge_base_id);
+  assert.equal(result.folder_id, target.folder_id);
+  assert.equal(result.status, status);
+  if (status !== "verified") {
+    assert(result.reason);
+    assert(result.recovery);
+  }
+}
+for (const [observed, status] of [
+  [title, "verified"],
+  ["另一份材料", "partial_success"],
+  ["客户拜访..", "accepted_unverified"],
+  ["", "accepted_unverified"],
+  [undefined, "accepted_unverified"],
+]) {
+  test(`挂库回读标题 ${JSON.stringify(observed)}，仅核验目标媒体`, async () => {
+    const { run, calls } = queue([
+      ...submit(),
+      info(),
+      list([
+        { ...entry, media_id: "unrelated" },
+        { ...entry, title: observed },
+      ]),
+    ]);
+    checkLinkEvidence(await run("add_note_to_knowledge", link), calls, status);
+  });
+}
+for (const [label, bad, status, reason] of [
+  ["不同对象", "other", "partial_success", "IDENTITY_CONFLICT"],
+  ["非法类型", false, "accepted_unverified", "INVALID_RESPONSE"],
+  ["缺少可选回显", undefined, "verified", undefined],
+]) {
+  test("回读笔记 · " + label, async () => {
+    for (const append of [false, true]) {
+      const { run, calls } = queue([
+        ...(append ? [ok({ content: "原文" })] : []),
+        ok({ note_id }),
+        ok({ note_id: bad, content: append ? "原文\n" + content : content }),
+      ]);
+      const result = await run(
+        append ? "append_note" : "create_note",
+        append ? { note_id, content } : { content },
+      );
+      assert.equal(count(calls, append ? "append_doc" : "import_doc"), 1);
+      assert.equal(result.note_id, note_id);
+      assert.equal(result.status, status);
+      assert.equal(result.reason_code, reason);
+      if (reason) assert(result.recovery);
+    }
+  });
+  test("回读媒体 · " + label, async () => {
+    const { run, calls } = queue([
+      ...submit(),
+      ok({ media_id: bad, media_type: 11, notebook_ext_info: { notebook_id: note_id } }),
+      list([entry]),
+    ]);
+    const result = await run("add_note_to_knowledge", link);
+    checkLinkEvidence(result, calls, status);
+    assert.equal(result.reason_code, reason);
+    if (reason) assert.equal(calls.at(-1).endpoint, "get_media_info");
+  });
+}
+test("回读媒体缺失必要字段、权限不足、网络超时或异常响应均保留受理证据", async () => {
+  for (const [reply, code] of [
+    [() => ok({ media_type: 11 }), "INVALID_RESPONSE"],
+    [() => Response.json({ code: 220030 }), "PERMISSION_DENIED"],
+    [stalled, "TIMEOUT"],
+    [() => new Response("{"), "INVALID_RESPONSE"],
+  ]) {
+    const prior = submit();
+    const { run, calls } = setup((req, signal) => prior.shift() ?? reply(req, signal), write, {
+      timeoutMs: 30,
+    });
+    const result = await run("add_note_to_knowledge", link);
+    checkLinkEvidence(result, calls, "accepted_unverified");
+    assert.equal(result.reason_code, code);
+  }
+});
+test("只读拒绝错误对象，追加预读冲突时不提交", async () => {
+  const wrong = () => ok({ note_id: "other", content: "禁止返回的正文" });
+  for (const [tool, args] of [
+    ["get_note", { note_id }],
+    ["append_note", { note_id, content }],
+  ]) {
+    const { error, calls } = setup(wrong, write);
+    const failure = await error("IDENTITY_CONFLICT", tool, args);
+    assert.equal(count(calls, "append_doc"), 0);
+    assert.doesNotMatch(JSON.stringify(failure), /禁止返回的正文/);
+  }
+  for (const tool of ["get_media_info", "read_knowledge_note"]) {
+    const { error, calls } = queue([
+      ok({ media_id: "other", media_type: 11, notebook_ext_info: { notebook_id: note_id } }),
+    ]);
+    await error("IDENTITY_CONFLICT", tool, { media_id });
+    assert.equal(calls.length, 1);
+  }
+});
+
+test("目录别名中的显式非法 ID 不可回退到有效媒体 ID", async () => {
+  for (const folder_id of malformed) {
+    const { call, calls } = queue([
+      allow(),
+      details(),
+      list([], [root, { media_type: 99, media_id: "d", title: "客户", folder_id }]),
+      ok({ media_id }),
+      info(),
+      list([entry]),
+    ]);
+    const result = await call("add_note_to_knowledge", link);
+    assert.equal(count(calls, "add_knowledge"), 0);
+    assert.equal(result.structuredContent.error.code, "INVALID_RESPONSE");
+  }
+});
+test("挂库回读缺少路径或父目录证据时不误判位置冲突", async () => {
+  for (const page of [ok({ ...end, knowledge_list: [entry] }), list([{ media_id, title }])]) {
+    const { run, calls } = queue([...submit(), info(), page]);
+    checkLinkEvidence(await run("add_note_to_knowledge", link), calls, "accepted_unverified");
+  }
+});
+test("追加回读显示旧正文被覆盖时只报告冲突，不重写", async () => {
+  const { run, calls } = queue([ok({ content: "原文" }), ok({ note_id }), ok({ content })]);
+  const result = await run("append_note", { note_id, content });
+  assert.equal(result.status, "partial_success");
+  assert.equal(result.note_id, note_id);
+  assert(result.recovery);
+  assert.equal(count(calls, "append_doc"), 1);
+});

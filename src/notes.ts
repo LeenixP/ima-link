@@ -1,13 +1,15 @@
 import * as z from "zod";
 import { redact } from "./config.js";
-import { type Api, type Fields, Failure, invalid, record } from "./http.js";
+import { type Api, type Fields, Failure, record } from "./http.js";
 import {
+  checkEcho,
   cursor,
   ended,
   identifier,
   limit,
   notebookId,
   noteId,
+  optionalId,
   page,
   query,
   records,
@@ -22,7 +24,7 @@ function note(item: Fields) {
     note_id: identifier(item.note_id),
     title: string(item.title),
     summary: item.summary === undefined ? undefined : string(item.summary),
-    folder_id: ext.folder_id ? identifier(ext.folder_id) : undefined,
+    folder_id: optionalId(ext.folder_id),
     folder_name: ext.folder_name ? string(ext.folder_name) : undefined,
     modify_time: typeof item.modify_time === "number" ? item.modify_time : undefined,
   };
@@ -35,7 +37,7 @@ export async function listNotes(api: Api, input: { cursor: string; limit: number
 
 export async function plaintext(api: Api, note_id: string) {
   const data = await api.post("get_doc_content", { note_id, target_content_format: 0 });
-  if (data.note_id !== undefined && data.note_id !== note_id) invalid();
+  checkEcho(data.note_id, note_id);
   return string(data.content);
 }
 
@@ -70,7 +72,7 @@ export const notes = {
         note_folder_infos: records(data.note_folder_infos).map((item) => ({
           folder_id: identifier(item.folder_id),
           name: string(item.name),
-          parent_folder_id: item.parent_folder_id ? identifier(item.parent_folder_id) : undefined,
+          parent_folder_id: optionalId(item.parent_folder_id),
           folder_type: typeof item.folder_type === "number" ? item.folder_type : undefined,
         })),
         next_version: data.next_version === undefined ? undefined : string(data.next_version),
