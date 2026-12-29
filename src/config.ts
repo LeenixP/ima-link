@@ -21,12 +21,14 @@ const mask = "[已隐藏]";
 const signedQuery =
   /[?&](?:q-sign[\w-]*|q-ak|sig(?:n|nature)?|token|auth(?:orization)?|access_token|security-token|expires|ossaccesskeyid|x-(?:amz|cos|oss)-[\w-]+)=/i;
 
-// Look for adjacent prose only after the final parameter and any filename extension.
+// Bare URLs have no closing delimiter. A decimal point in prose is not a file extension.
 function trailingText(url: string) {
   const last = url.slice(Math.max(url.lastIndexOf("&"), url.indexOf("?")));
   const value = last.slice(last.indexOf("=") + 1);
-  const start = signedQuery.test(last) ? 0 : value.lastIndexOf(".") + 1;
-  const tail = value.slice(start);
+  const extension = signedQuery.test(last)
+    ? -1
+    : value.search(/\.[a-z][a-z0-9]{0,15}(?=$|[\p{Script=Han}\p{Extended_Pictographic}（])/iu);
+  const tail = value.slice(Math.max(0, extension));
   const boundary = tail.search(/[\p{Script=Han}\p{Extended_Pictographic}（]/u);
   return boundary > 0 ? tail.slice(boundary) : "";
 }
@@ -36,13 +38,18 @@ function redactLinks(text: string) {
   let copied = 0;
   const parts: string[] = [];
   for (let match = scheme.exec(text); match; match = scheme.exec(text)) {
-    // A closing Markdown delimiter ends a URL, a balanced filename like fw(1).bin does not.
+    // Scan each target once. Punctuation in an explicit destination or a balanced filename is data.
+    const markdown = text.slice(match.index - 2, match.index) === "](";
+    const angle = text.charAt(match.index - 1) === "<";
     const closing: string[] = [];
     let end = scheme.lastIndex;
     for (; end < text.length; end++) {
       const ch = text.charAt(end);
-      if (/[\s<>"'|。，；！？、】」》\x60*]/u.test(ch)) break;
+      if (/[\s<>"'|\x60]/u.test(ch)) break;
+      const bare = !markdown && !angle && closing.length === 0;
+      if (bare && /[。，；！？、】」》*]/u.test(ch)) break;
       if (
+        bare &&
         (ch === "h" || ch === "H") &&
         /\p{Script=Han}/u.test(text.charAt(end - 1)) &&
         /^https?:\/\//i.test(text.slice(end, end + 8))
@@ -56,7 +63,8 @@ function redactLinks(text: string) {
     scheme.lastIndex = end;
     const url = text.slice(match.index, end);
     if (!signedQuery.test(url)) continue;
-    parts.push(text.slice(copied, match.index), mask, trailingText(url));
+    const explicitEnd = (markdown && text[end] === ")") || (angle && text[end] === ">");
+    parts.push(text.slice(copied, match.index), mask, explicitEnd ? "" : trailingText(url));
     copied = end;
   }
   return parts.join("") + text.slice(copied);
