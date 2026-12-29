@@ -277,6 +277,19 @@ test("只提交验收的本地包，写超时后仅轮询 registry，确认同�
   assert.equal(unknown.reads(), 6);
 });
 
+test("npm 受理后延迟 76 秒才可见时保持只读轮询，不重复上传", async () => {
+  let elapsed = 0;
+  let uploads = 0;
+  const result = await publishOnce(release, {
+    read: () => metadata(elapsed >= 76_000),
+    publish: () => { uploads++; },
+    wait: async (ms) => { elapsed += ms; },
+  });
+  assert.equal(result, "publish");
+  assert.equal(uploads, 1);
+  assert(elapsed >= 76_000 && elapsed <= 300_000);
+});
+
 test("发布后必须核对 dist-tag、版本、下载地址和可用的 provenance", () => {
   verifyPublished(metadata(true), release);
   for (const change of [

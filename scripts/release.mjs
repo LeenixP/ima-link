@@ -90,7 +90,9 @@ export async function publishOnce(release, { read, publish, wait = sleep }) {
     }
   }
   let lastError;
-  for (const delay of [0, 2_000, 5_000, 10_000, 20_000]) {
+  // npm can accept a new version well before the registry exposes it.
+  // Keep five read-only checks, at 0, 30, 90, 180 and 300 seconds.
+  for (const delay of [0, 30_000, 60_000, 90_000, 120_000]) {
     if (delay) await wait(delay);
     try {
       verifyPublished(await read(), release);
