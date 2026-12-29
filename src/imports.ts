@@ -4,7 +4,7 @@ import { baseId, checkEcho, folderId, id, tool } from "./fields.js";
 import { fileName, temporary } from "./files.js";
 import { formatFor, formats } from "./formats.js";
 import { type Api, Failure, type Fields, record } from "./http.js";
-import { publicSource, remote, transfer } from "./network.js";
+import { publicArticle, publicSource, remote, transfer } from "./network.js";
 import { checkDestination, type Target, verifyMedia } from "./target.js";
 import { uploadHandle } from "./upload.js";
 
@@ -82,6 +82,7 @@ function inferName(response: Response, url: URL, mime: string) {
 async function inspect(api: Api, target: Target, raw: string) {
   const url = publicSource(api, raw);
   const type = assertPage(url);
+  if (await publicArticle(api, url)) return { page: 6 };
   return remote(api, raw, async (response) => {
     const mime = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
     const attached = /attachment/i.test(response.headers.get("content-disposition") ?? "");
@@ -184,11 +185,13 @@ export const imports = {
       const media_type =
         kind === "session"
           ? 12
-          : await remote(api, publicSource(api, content_id).href, async (response, url) => {
-              if (!/^text\/html\b/i.test(response.headers.get("content-type") ?? ""))
-                throw new Failure("NOT_WEBPAGE", "文件链接请使用 ima_import_urls。");
-              return assertPage(url);
-            });
+          : (await publicArticle(api, publicSource(api, content_id)))
+            ? 6
+            : await remote(api, content_id, async (response, url) => {
+                if (!/^text\/html\b/i.test(response.headers.get("content-type") ?? ""))
+                  throw new Failure("NOT_WEBPAGE", "文件链接请使用 ima_import_urls。");
+                return assertPage(url);
+              });
       try {
         const data = await api.post("add_knowledge", {
           ...target,

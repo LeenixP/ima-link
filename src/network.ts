@@ -81,6 +81,28 @@ async function resolvePublic(api: Api, url: URL, signal: AbortSignal) {
   return addresses.find((ip) => isIP(ip) === 4) ?? addresses[0] ?? blocked();
 }
 
+// An official WeChat article is already classified by its exact host and
+// resource path. Tencent imports the URL itself. No browser session or local
+// GET of a login/verification redirect is required.
+export async function publicArticle(api: Api, url: URL) {
+  if (
+    url.hostname !== "mp.weixin.qq.com" ||
+    !(
+      /^\/s\/[\w-]+\/?$/.test(url.pathname) ||
+      (url.pathname === "/s" && url.searchParams.has("__biz") && url.searchParams.has("mid"))
+    )
+  )
+    return false;
+  if (!api.cfg.remote) throw new Failure("REMOTE_DISABLED", "未启用公网链接导入。");
+  try {
+    await resolvePublic(api, url, AbortSignal.any([api.signal, AbortSignal.timeout(8000)]));
+    return true;
+  } catch (error) {
+    if (error instanceof Failure) throw error;
+    throw new Failure(api.signal.aborted ? "CANCELLED" : "REMOTE_FAILED", "无法确认公众号来源。");
+  }
+}
+
 // Connect to the validated address only. Retain the original Host/SNI for TLS.
 // A new socket per destination prevents connection pooling across trust boundaries.
 function pinned(
@@ -158,6 +180,7 @@ export async function remote<T>(
   let response: Response | undefined;
   try {
     signal.throwIfAborted();
+    await api.progress("HTTPS GET");
     const address = await resolvePublic(api, url, signal);
     signal.throwIfAborted();
     response = await (api.transport.external ?? pinned)(url, address, headers, signal);

@@ -103,11 +103,23 @@ export type Transport = {
   ) => Promise<Response>;
 };
 export class Api {
+  private sequence = 0;
   constructor(
     readonly cfg: Config,
     readonly signal: AbortSignal,
     readonly transport: Transport = {},
+    private readonly notify?: (progress: number, message: string) => Promise<void>,
   ) {}
+
+  async progress(message: string) {
+    // Optional client notifications must never change a write's outcome.
+    if (!this.notify || this.signal.aborted) return;
+    try {
+      await this.notify(++this.sequence, message);
+    } catch {
+      /* disconnected client */
+    }
+  }
 
   private async once(endpoint: Endpoint, body: Fields) {
     const timeout = AbortSignal.timeout(
@@ -174,6 +186,8 @@ export class Api {
     for (let attempt = 0; ; attempt++) {
       if (this.signal.aborted) throw new Failure("CANCELLED", "操作已取消。");
       try {
+        await this.progress(endpoint);
+        if (this.signal.aborted) throw new Failure("CANCELLED", "请求已取消。");
         return await this.once(endpoint, body);
       } catch (error) {
         if (!(error instanceof Failure)) throw error;

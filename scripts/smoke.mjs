@@ -31,11 +31,25 @@ const reads = [
   "ima_search_knowledge",
   "ima_get_media_info",
   "ima_read_knowledge_note",
+  "ima_get_notes",
+  "ima_get_note_structure",
+  "ima_get_recording_evidence",
+  "ima_get_capabilities",
+  "ima_get_supported_formats",
+  "ima_check_connection",
+  "ima_read_media",
+  "ima_check_duplicates",
+  "ima_search_all",
+  "ima_get_tree",
 ];
 const writes = {
   ima_create_note: { content: "测试" },
   ima_append_note: { note_id: "read", content: "测试" },
   ima_add_note_to_knowledge: { note_id: "read", title: "测试", knowledge_base_id: "outside" },
+  ima_link_content: { kind:"session", content_id:"read", title:"测试", knowledge_base_id:"outside" },
+  ima_create_rich_note: { content:"测试" },
+  ima_append_rich_note: { note_id:"read",content:"测试" },
+  ima_create_notes: { notes:[{content:"测试"}] },
 };
 
 function checkTools({ tools }, writable) {

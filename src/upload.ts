@@ -201,6 +201,7 @@ async function transfer(
     result.media_id = media_id;
     checkEcho(created.knowledge_base_id, target.knowledge_base_id);
     stage = "cos";
+    await api.progress("COS PUT");
     await unchanged();
     const cos_key = await putObject(api, file, info, created.cos_credential);
     result.cos_uploaded = true;
