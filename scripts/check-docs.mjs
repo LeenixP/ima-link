@@ -38,44 +38,94 @@ assert.deepEqual(claude, {
 assert.deepEqual(structuredClone(codex), {
   mcp_servers: { ima_link: { command: "node", args: [entry], env_vars: credentialNames } },
 });
-const pin = pkg.name + "@" + version;
+const latest = pkg.name + "@latest";
+const repo = pkg.repository.url.replace(/\.git$/, "");
+assert.equal(pkg.homepage, repo + "#readme");
+assert.equal(pkg.bugs.url, repo + "/issues");
+const githubFiles = repo + "/blob/main/";
+const readmes = ["README.md", "README.en.md"];
 const names = Object.keys(tools).sort();
 assert.equal(names.length, 14);
 for (const [file, doc] of Object.entries(docs)) {
+  assert.equal([...doc.matchAll(/^# /gm)].length, 1, file);
+  assert.equal([...doc.matchAll(/^```/gm)].length % 2, 0, file);
   for (const [, name] of doc.matchAll(/\b(ima_[a-z]\w*)\b/g)) {
     assert(
       name === "ima_link" || name === "ima_api" || Object.hasOwn(tools, name),
       file + " 工具名未知 " + name,
     );
   }
-  for (const [, path] of doc.matchAll(/\]\(([^)]+)\)/g)) {
-    if (!path.startsWith("https://"))
-      assert(existsSync(resolve(dirname(file), path)), file + " 无效链接 " + path);
+  for (const [, href] of doc.matchAll(/\]\(([^)]+)\)/g)) {
+    // npm renders README files outside the repository. Check the absolute
+    // links against the current checkout before the branch reaches main.
+    if (readmes.includes(file)) assert(href.startsWith("https://"), file + " 需要绝对链接 " + href);
+    if (href.startsWith("https://") && !href.startsWith(githubFiles)) continue;
+    const [path, anchor] = href.split("#");
+    const target = path.startsWith(githubFiles)
+      ? resolve(path.slice(githubFiles.length))
+      : path
+        ? resolve(dirname(file), path)
+        : resolve(file);
+    assert(existsSync(target), file + " 无效链接 " + href);
+    if (anchor) {
+      const headings = [...read(target).matchAll(/^#+ (.+)$/gm)].map(([, title]) =>
+        title
+          .toLowerCase()
+          .replace(/[^\p{L}\p{N} _-]/gu, "")
+          .replaceAll(" ", "-"),
+      );
+      assert(headings.includes(anchor), file + " 无效章节 " + href);
+    }
   }
   for (const [, script] of doc.matchAll(/\bnpm run ([\w:-]+)/g))
     assert(Object.hasOwn(pkg.scripts, script), script);
   for (const [, path] of doc.matchAll(/\bnode ((?:dist|scripts)\/[\w./-]+\.(?:mjs|js))\b/g))
     assert(existsSync(path), path);
-  for (const [, spec] of doc.matchAll(/\bnpx -y ([^\s`]+)/g)) assert.equal(spec, pin);
+  for (const [, spec] of doc.matchAll(/\bnpx (?:--prefer-online )?-y ([^\s`]+)/g)) assert.equal(spec, latest);
 }
-for (const file of ["README.md", "docs/api-compatibility.md"]) {
+for (const file of ["README.md", "docs/tools.md", "docs/api-compatibility.md"]) {
   const matches = [...docs[file].matchAll(/^\| `(ima_\w+)` \|/gm)].map((match) => match[1]);
   assert.deepEqual(matches.sort(), names, file + " 工具表与实际注册不一致");
 }
-for (const file of ["README.md", "docs/clients.md"]) {
+const clients = docs["docs/clients.md"];
+function snippets(doc, language) {
+  return [...doc.matchAll(/^```(json|toml)\n([\s\S]*?)\n```$/gm)]
+    .filter(([, lang]) => lang === language)
+    .map(([, , body]) => (language === "json" ? JSON.parse(body) : parse(body)));
+}
+const launcher = { command: "npx", args: ["-y", latest] };
+const npmClaude = structuredClone(claude);
+const npmCodex = structuredClone(codex);
+Object.assign(npmClaude.mcpServers["ima-link"], launcher);
+Object.assign(npmCodex.mcp_servers.ima_link, launcher);
+assert.deepEqual(snippets(clients, "json")[1], claude);
+assert.deepEqual(snippets(clients, "toml")[1], codex);
+for (const file of [...readmes, "docs/clients.md"]) {
   const doc = docs[file];
-  assert.deepEqual(JSON.parse(doc.match(/```json\n([\s\S]*?)\n```/)[1]), claude);
-  assert.deepEqual(parse(doc.match(/```toml\n([\s\S]*?)\n```/)[1]), codex);
+  assert.deepEqual(snippets(doc, "json")[0], npmClaude);
+  assert.deepEqual(structuredClone(snippets(doc, "toml")[0]), npmCodex);
+  if (readmes.includes(file)) {
+    assert(doc.includes("npm install " + latest));
+    assert(doc.includes("npx -y " + latest + " doctor"));
+  }
   for (const command of [
     "claude mcp add --transport stdio --scope user ima-link -- ",
     "codex mcp add ima_link -- ",
   ])
-    assert(doc.includes(command + "npx -y " + pin), file);
-  assert(doc.includes("发布后") || doc.includes("发布且来源可信后"));
+    assert(doc.includes(command + "npx -y " + latest), file);
+  assert(doc.includes(file === "README.en.md" ? "after the stable release" : "发布后"), file);
 }
-const clients = docs["docs/clients.md"];
-const writable = [...clients.matchAll(/```toml\n([\s\S]*?)\n```/g)][1][1];
-assert.deepEqual(parse(writable).env_vars, [...credentialNames, "IMA_READ_ONLY", "IMA_ALLOWED_BASE_IDS"]);
+const policy = snippets(clients, "json")[2];
+assert.equal(policy.IMA_READ_ONLY, "$" + "{IMA_READ_ONLY:-true}");
+assert.equal(policy.IMA_ALLOWED_BASE_IDS, "$" + "{IMA_ALLOWED_BASE_IDS:-}");
+assert.deepEqual(snippets(clients, "toml")[2].env_vars, [
+  ...credentialNames,
+  "IMA_READ_ONLY",
+  "IMA_ALLOWED_BASE_IDS",
+]);
+for (const example of snippets(docs["docs/tools.md"], "json")) {
+  if (example.name) tools[example.name].schema.parse(example.arguments);
+}
 for (const tool of ["claude mcp add --transport stdio --scope user ima-link", "codex mcp add ima_link"]) {
   for (const arg of ['"$PWD/dist/cli.js"', '"$entry"']) assert(clients.includes(tool + " -- node " + arg));
 }

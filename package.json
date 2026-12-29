@@ -1,7 +1,22 @@
 {
   "name": "ima-link",
   "version": "0.1.0-rc.1",
-  "description": "Local stdio MCP server for Tencent ima notes and knowledge bases",
+  "description": "Local MCP server for Tencent ima notes and knowledge bases in Claude Code and Codex. Read-only by default.",
+  "keywords": [
+    "ima",
+    "tencent-ima",
+    "mcp",
+    "mcp-server",
+    "model-context-protocol",
+    "claude-code",
+    "codex",
+    "notes",
+    "knowledge-base"
+  ],
+  "homepage": "https://github.com/LeenixP/ima-link#readme",
+  "bugs": {
+    "url": "https://github.com/LeenixP/ima-link/issues"
+  },
   "type": "module",
   "license": "UNLICENSED",
   "repository": {

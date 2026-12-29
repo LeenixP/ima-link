@@ -1,8 +1,24 @@
-# ima-link 发版手册
+# 发布到 npm
 
-候选包为 `ima-link@0.1.0-rc.1`。截至 2026-12-28，公共 registry 查询返回 404，只说明当时未查到，不能保证可注册。许可待定期间可以内部构建和本地 dry-run。本项目的 `scripts/release-policy.mjs` 会在正式发布前拒绝 `UNLICENSED`。该字段本身不能防止有人直接运行 npm 发布命令。**本页的登录、绑定、推标签和公网发布步骤只供获授权的维护者在决定上线后执行。**
+[文档首页](README.md) / 维护者指南
 
-以下命令用 Bash，从仓库根目录执行。使用干净的维护环境、官方 Node 24 LTS 发行版及随附的 npm，安装 Git 和 GitHub CLI。构建、测试不带 npm、ima 或客户端凭证。只在下载制品或实际首发时使用对应服务的维护者身份。
+本文面向维护者。安装与使用请参阅[客户端接入](clients.md)。
+
+| 目的 | 操作 |
+| --- | --- |
+| 只检查包和安装结果 | [本地验收](#本地验收)，不需要 npm 账号 |
+| 包尚未创建 | [首次引导](#首次引导)，维护者手动发布已审核的候选包 |
+| 已拥有包，需要配置自动发布 | [绑定 Trusted Publishing](#4-保护标签并绑定-trusted-publishing) |
+| 已完成绑定，发布新版本 | [日常发版](#日常发版)，由版本标签触发 |
+| 发布失败或结果未知 | [先只读核对](#失败后先只读核对) |
+
+## GitHub Actions 需要哪些密钥
+
+当前工作流通过 npm Trusted Publishing 交换短期 OIDC 身份。无需创建 `NPM_TOKEN` 或 `NODE_AUTH_TOKEN`。GitHub Environment 名称为 `npm`，只给发布作业授予 `id-token: write`。首次手动发布使用维护者本机的 npm 登录和双重验证。
+
+本项目的 [发布检查](../scripts/release-policy.mjs) 会拒绝许可仍为 `UNLICENSED` 的正式发布。该字段本身不能阻止直接运行 npm 发布命令。选定许可时同步更新声明、许可文件与锁文件。
+
+以下示例使用 Bash、Node 24 LTS 自带的 npm、Git 和 GitHub CLI。在干净的仓库根目录执行。构建时不要注入 ima 或发布凭证。
 
 ## 本地验收
 
@@ -48,7 +64,7 @@ test -n "$RUN"
 gh run view "$RUN" --repo "$REPO" --web
 ```
 
-核对网页上的提交、所有平台和候选包作业。在作业摘要中复制 **tgz 的 64 位 SHA256**。GitHub 上传归档的 ZIP 摘要与它不同。
+核对网页上的提交、所有平台和候选包作业。确认两个 README 中的版本号、仓库链接、客户端配置及包内说明与待发布版本一致。在作业摘要中复制 **tgz 的 64 位 SHA256**。GitHub 上传归档的 ZIP 摘要与它不同。
 
 ```bash
 mkdir -p .tmp/release
@@ -74,7 +90,7 @@ npm publish "$CANDIDATE/ima-link-0.1.0-rc.1.tgz" --ignore-scripts --access=publi
 npm view ima-link@0.1.0-rc.1 version dist.integrity dist-tags --registry="$REGISTRY" --json
 ```
 
-按交互提示完成双重验证。预期 `next` 指向 `0.1.0-rc.1`，且 `dist.integrity` 等于上一步记录的 SHA512。手动首发没有 GitHub OIDC 来源证明。若命令超时，先做下文的只读核对。首次手动上传后不要再给该版本推发布标签。
+按交互提示完成双重验证。预期 `next` 指向 `0.1.0-rc.1`，且 `dist.integrity` 等于上一步记录的 SHA512。若此时尚无 `latest`，仅供预发布测试的客户端应使用 `ima-link@next`。手动首发没有 GitHub OIDC 来源证明。若命令超时，先做下文的只读核对。首次手动上传后不要再给该版本推发布标签。
 
 ### 4. 保护标签并绑定 Trusted Publishing
 
@@ -91,11 +107,11 @@ npm view ima-link@0.1.0-rc.1 version dist.integrity dist-tags --registry="$REGIS
 | Workflow filename | `publish.yml`，仅文件名 |
 | Environment name | `npm`，大小写完全一致 |
 
-使用网页配置即可。npm CLI v12 的等效命令为 `npm trust github ima-link --repo LeenixP/ima-link --file publish.yml --env npm --allow-publish`，二选一。验证绑定后建议在 npm Publishing access 要求双重验证并禁用传统发布令牌。仓库无需配置 `NPM_TOKEN` 或 `NODE_AUTH_TOKEN`。
+也可以用 npm CLI v12 配置绑定，等效命令为 `npm trust github ima-link --repo LeenixP/ima-link --file publish.yml --env npm --allow-publish`。验证绑定后建议在 npm Publishing access 要求双重验证并禁用传统发布令牌。
 
 ## 日常发版
 
-以下以新稳定版 `0.1.0` 为例。在准备发版的工作分支更新版本和锁文件，编辑 `CHANGELOG.md` 及引用旧版本的文档，检查差异。
+以下以新稳定版 `0.1.0` 为例。在准备发版的工作分支更新版本和锁文件，编辑 `CHANGELOG.md` 并检查差异。客户端示例统一跟随 `ima-link@latest`，无需逐版替换。制品验收和发布后复验仍使用本次的确切版本。
 
 ```bash
 npm version 0.1.0 --no-git-tag-version --ignore-scripts

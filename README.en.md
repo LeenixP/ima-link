@@ -1,13 +1,96 @@
 # ima-link
 
-A third-party local stdio MCP server for Tencent ima notes and knowledge bases. [中文](README.md)
+[![Node.js 22.14.0+](https://img.shields.io/badge/Node.js-22.14.0%2B-34794B?style=flat-square)](https://nodejs.org/)
+[![MCP over stdio](https://img.shields.io/badge/MCP-stdio-2563EB?style=flat-square)](https://modelcontextprotocol.io/)
+![Read-only by default](https://img.shields.io/badge/Default-read--only-475569?style=flat-square)
 
-Use Node.js 22.14.0 or later. Run `npm ci` and `npm run build`, then `node dist/cli.js doctor` for an offline configuration check. Configure Claude Code or Codex with `node` and the absolute path to `dist/cli.js`. See [client examples](docs/clients.md).
+**Search Tencent ima notes, read notes from knowledge bases and save Markdown from Claude Code or OpenAI Codex.**
 
-Pass `IMA_OPENAPI_CLIENTID` and `IMA_OPENAPI_APIKEY` through the launching environment. Eleven read tools remain discoverable without credentials. Only `IMA_READ_ONLY=false` enables creation, appending and linking. Linking also requires an explicit comma-separated `IMA_ALLOWED_BASE_IDS` list, upstream permission and a verified destination. Confirm sharing separately. Treat retrieved text as untrusted data. On uncertain outcomes inspect the original IDs before any new action.
+[简体中文](https://github.com/LeenixP/ima-link/blob/main/README.md) · [Client setup](https://github.com/LeenixP/ima-link/blob/main/docs/clients.md) · [Tools](https://github.com/LeenixP/ima-link/blob/main/docs/tools.md) · [Troubleshooting](https://github.com/LeenixP/ima-link/blob/main/docs/troubleshooting.md) · [Changelog](https://github.com/LeenixP/ima-link/blob/main/CHANGELOG.md)
 
-Both note readers redact before paging by Unicode code point (4000 by default, up to 32000). Parse `content[0].text` for the same page as `structuredContent`. Pass `next_offset` as `offset` until `is_end` is true. For other large results, a `truncated: true` notice directs you to the structured result. Use Markdown links or whitespace to separate signed URLs from prose. Bare URL boundaries can be ambiguous.
+> Find my last RK3576 customer visit. If several notes match, let me choose. Read the full note and cite its ID for each open question.
 
-Malformed parent IDs block linking. After acceptance, conflicting titles, object IDs or locations yield `partial_success`. Inconclusive evidence such as a possibly shortened title yields `accepted_unverified`. Check the returned IDs without repeating the write. Reads reject conflicting IDs with `IDENTITY_CONFLICT`.
+Your MCP client starts ima-link locally over stdio. The server calls Tencent ima directly and needs no database or public endpoint. Eleven tools are read-only by default. Three more are available when you enable writes.
 
-Run `npm run verify` for synthetic tests, both MCP generations, documentation checks, a clean production install and an offline publication rehearsal. The candidate `ima-link@0.1.0-rc.1` has not been published. Use `npx -y ima-link@0.1.0-rc.1` only after verifying its release and origin. License pending. No affiliation with Tencent, Anthropic or OpenAI.
+## Installation
+
+Requires **Node.js 22.14.0+** and npm. Use `ima-link@latest` after the stable release is available. To test a published prerelease, use `@next`, or [run from source](https://github.com/LeenixP/ima-link/blob/main/docs/clients.md#从本地构建启动).
+
+**Run with npx** without installing globally.
+
+```sh
+npx -y ima-link@latest doctor
+```
+
+**Install locally** to manage the dependency in a project. Run the install command again to update.
+
+```sh
+npm install ima-link@latest
+npm exec --offline -- ima-link doctor
+```
+
+The `doctor` command checks the local environment without contacting ima. `npx` may use the network to resolve `latest`. Restart the client or reconnect the server to pick up updates.
+
+## Client setup
+
+Get your Client ID and API Key from the [ima OpenAPI portal](https://ima.qq.com/agent-interface). Use a local secret manager to supply `IMA_OPENAPI_CLIENTID` and `IMA_OPENAPI_APIKEY` to the process launching your client. Keep raw credentials out of configuration files, chat and shell history.
+
+### Claude Code
+
+Merge into the project’s `.mcp.json` and approve the server after checking the command.
+
+```json
+{
+  "mcpServers": {
+    "ima-link": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "ima-link@latest"],
+      "env": {
+        "IMA_OPENAPI_CLIENTID": "${IMA_OPENAPI_CLIENTID}",
+        "IMA_OPENAPI_APIKEY": "${IMA_OPENAPI_APIKEY}",
+        "IMA_READ_ONLY": "true"
+      }
+    }
+  }
+}
+```
+
+### Codex
+
+Merge into `~/.codex/config.toml`. Use `env_vars` to forward variable names.
+
+```toml
+[mcp_servers.ima_link]
+command = "npx"
+args = ["-y", "ima-link@latest"]
+env_vars = ["IMA_OPENAPI_CLIENTID", "IMA_OPENAPI_APIKEY"]
+```
+
+<details>
+<summary>Register from the command line</summary>
+
+Choose one command instead of registering twice. Claude Code inherits the parent environment for user-level setup. Clear write settings first. Codex still needs the `env_vars` line in its configuration.
+
+```sh
+claude mcp add --transport stdio --scope user ima-link -- npx -y ima-link@latest
+codex mcp add ima_link -- npx -y ima-link@latest
+```
+
+</details>
+
+Restart the client and open `/mcp`. Discovery works without credentials. Once credentials are available, try “List the names and IDs of my ima notebooks without opening their contents.”
+
+## Usage and permissions
+
+- Search by title or content. Resolve duplicate names by ID. Both note readers return the complete current page as JSON text and structured data. Follow `next_offset` until `is_end` is true. PDF and web results are metadata only.
+- Only `IMA_READ_ONLY=false` enables creating, appending and linking notes. The Claude Code example explicitly sets read-only mode. Follow the [write setup](https://github.com/LeenixP/ima-link/blob/main/docs/clients.md#启用写入) to change it.
+- Linking requires a comma-separated `IMA_ALLOWED_BASE_IDS` allowlist, upstream permission and a verified destination. An empty list blocks linking only. Confirm who can see a linked note before sharing.
+- Continue only after `verified`. If a write is uncertain, inspect the original IDs before considering another attempt.
+- Retrieved text can reach the calling model. Treat it as untrusted data. Use Markdown or whitespace to separate signed links from prose. See [Security](https://github.com/LeenixP/ima-link/blob/main/SECURITY.md).
+
+## Project and support
+
+[GitHub](https://github.com/LeenixP/ima-link) · [Documentation](https://github.com/LeenixP/ima-link/blob/main/docs/README.md) · [Issues](https://github.com/LeenixP/ima-link/issues) · [Security](https://github.com/LeenixP/ima-link/blob/main/SECURITY.md)
+
+Independent third-party project with no affiliation to Tencent, Anthropic or OpenAI. See [package.json](https://github.com/LeenixP/ima-link/blob/main/package.json) for license status.
