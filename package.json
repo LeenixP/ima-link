@@ -1,6 +1,6 @@
 {
   "name": "ima-link",
-  "version": "0.2.0-dev.0",
+  "version": "0.2.0",
   "description": "Local MCP server for Tencent ima notes and knowledge bases in Claude Code and Codex. Read-only by default.",
   "keywords": [
     "ima",
@@ -44,6 +44,9 @@
     "lint": "biome lint --diagnostic-level=warn --error-on-warnings src scripts test",
     "test": "node --test \"test/*.test.mjs\"",
     "test:live": "node scripts/live.mjs read",
+    "test:live:setup": "node scripts/setup.mjs",
+    "test:live:phone": "node scripts/phone.mjs",
+    "test:live:cloud": "node scripts/cloud-media.mjs",
     "test:live:read": "node scripts/live.mjs read",
     "test:live:write": "node scripts/live.mjs write",
     "test:live:media": "node scripts/live.mjs media",

@@ -2,7 +2,7 @@
 
 [文档首页](README.md) / 接口兼容说明
 
-本文面向接口维护者。MCP 参数和调用示例见[工具参考](tools.md)。上游契约以腾讯公开的 ima-skills 1.1.11 为基准，社区样本作为兼容性补充。基础只读查询已接入真实账号，其余按[业务验收](acceptance.md)逐项区分。
+本文面向接口维护者。MCP 参数和调用示例见[工具参考](tools.md)。上游契约以腾讯公开的 ima-skills 1.1.11 为基准，社区样本作为兼容性补充。已验证独立测试库、笔记、文件和组织管理流程，按[业务验收](acceptance.md)逐项区分。
 
 ## 请求约定
 
@@ -26,7 +26,7 @@
 | `ima_search_notes` | note/search_note | 候选、命中数、高亮和 next_start |
 | `ima_get_note` | note/get_doc_content | 当前页、revision、续读位置 |
 | `ima_get_notes` | note/get_doc_content | 每项的 text 或 json 页与错误 |
-| `ima_get_note_structure` | note/get_doc_content | 脱敏结构、子节点或字符串页 |
+| `ima_get_note_structure` | note/get_doc_content | 脱敏结构、字符串、子节点或 MCP 图片 |
 | `ima_get_recording_evidence` | note/get_doc_content | 两种格式的字面命中及路径，不证明内容完整 |
 | `ima_search_knowledge_bases` | wiki/search_knowledge_base | 可见库与下一页 |
 | `ima_get_knowledge_bases` | wiki/get_knowledge_base | 详情和 missing_ids |
@@ -49,12 +49,23 @@
 | `ima_upload_files` | 文件链 | 逐项进度、媒体 ID、核验或恢复提示 |
 | `ima_import_directory` | 文件链 | 逐文件结果及完成数 |
 | `ima_import_urls` | wiki/import_urls 或文件链 | 按索引给出受理、失败及媒体 ID |
-| `ima_link_content` | wiki/add_knowledge | 媒体 ID 和位置证据，会话内容需另核 |
+| `ima_link_content` | wiki/add_knowledge 或 import_urls → rename_knowledge | 媒体 ID、改名或回读状态，未验证会话 |
 | `ima_create_rich_note` | note/import_doc → note/append_doc | 笔记 ID 和批次进度 |
 | `ima_append_rich_note` | note/append_doc | 批次状态和停止位置 |
 | `ima_create_notes` | note/import_doc → note/append_doc | 逐篇结果，未启动数量 |
 | `ima_search_all` | 笔记列表与搜索、搜库、库内检索、目录和详情 | 来源 ID、依据、未知项、截断与范围 |
 | `ima_get_tree` | wiki/get_knowledge_list、wiki/get_media_info | 分层条目、路径、限制和问题 |
+| `ima_create_notebook` | note/add_notebook | folder_id、created、核验状态 |
+| `ima_create_knowledge_base` | wiki/create_knowledge_base | knowledge_base_id、created、核验状态 |
+| `ima_create_folder` | wiki/create_folder | folder_id、created、路径核验状态 |
+| `ima_list_tags` | wiki/tag_list | items、游标及末页标记 |
+| `ima_manage_tags` | wiki/tag_add、tag_remove、tag_rename | 状态、改变或冲突依据 |
+| `ima_rename_knowledge` | wiki/rename_knowledge | ID、回读状态和恢复说明 |
+| `ima_move_knowledge` | wiki/move_knowledge | 原位置与新位置的核对结果 |
+| `ima_search_square` | wiki/search_knowledge_base_in_square | 名称、ID、公开计数和下一页 |
+| `ima_update_base_description` | wiki/update_knowledge_base_basic_info | 状态、内容变化和回执核验 |
+
+新增 11 个扩展端点仅在开启管理扩展时可用。[实际证据](research/management-sources.md)与正式契约分别记录。
 
 文件链和版本检查的完整路径、必填与可选字段见[接口清单](research/ima-openapi-inventory.md)。
 

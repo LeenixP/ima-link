@@ -124,7 +124,16 @@ K1、K3、K4、K5 首游标均为空字符串。按 `is_end` 和 `next_cursor` �
 
 写入要分别检查授权、业务回执、对象 ID、内容与位置。`verified` 表示对应核对条件满足，`accepted_unverified` 表示已受理但证据不足，`partial_success` 表示部分完成或回读冲突，`unknown` 表示结果不明，`failed` 表示有明确失败证据。批量另看跳过、未开始和取消项。无法确定时仅按 ID 做只读核对，不重放。
 
-**本轮真实证据来自项目方提供的脱敏结果**。U 返回 1.1.11。SDK 调用 N1、K1、K3 通过。N1 顶层自建笔记本可带空父 ID，并有整数以数字串返回。N3 观察到空 `folder_id` 和 `highlightInfo.format_content`。经真实账号 MCP 复验，`search_note` 标题与正文两种调用均通过，测试标记未精确命中。该结果只确认调用和响应处理，不计作 N4 笔记正文或手机速记实测。其余路径、字段组合及媒体逐项回读均待实测。编写本清单未接触账号、真实样本或原始联调响应。
+**第二轮真实证据**。N1–N6、K1–K10 均在测试范围调用成功。U 返回 1.1.11。N1 的父 ID 和 K4 根路径的父 ID 可为空字符串。N3 有 `highlightInfo.format_content`。N4 文本可能无分隔地串接多个块。K9 直挂网页曾返回 220001，K10 导入后为本轮新建条目改名实测通过。K6 未给出 22 个上传样本的独立解析正文或摘要。
+
+## 扩展路径另计
+
+下列 POST 接口在普通凭证下实测生效，不计入 16 个正式业务路径的分母。
+
+- `/openapi/note/v1/add_notebook` 创建笔记本。
+- `/openapi/wiki/v1/` 下的 `create_knowledge_base`、`create_folder`、`rename_knowledge`、`move_knowledge`、`update_knowledge_base_basic_info`。
+- 同一 wiki 前缀下的 `tag_list`、`tag_add`、`tag_remove`、`tag_rename`、`search_knowledge_base_in_square`。
+- 额外字段包括 K1 的 `knowledge_base_id` 与 K4 的 `tags`。完整请求、返回、权限与可复核来源见[管理扩展证据](management-sources.md)。
 
 ## ZIP 逐项清单
 

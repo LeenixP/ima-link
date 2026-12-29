@@ -89,6 +89,18 @@ Codex 需把对应变量名加到 `env_vars`。Claude Code 项目配置需替换
 
 网址仅作格式示例。每次最多 10 条。标准公众号文章链接核对精确主机、路径及公网 DNS 后直接交给腾讯。其他链接先读取 HTTPS 响应头，网页交给腾讯批量识别，文件按原始字节暂存并走文件链。拒绝内网、重定向、带凭证的网页和未开放的视频链接。微信可能返回登录或验证页，目录核验不能证明腾讯已解析全文。按零起始 `index` 对照输入。AI 会话仅可尝试关联已知会话 ID，不具备新建会话或生成回答的能力。
 
+## 图文回读与自定义网页标题
+
+使用 `verify_images:true` 逐张检查新增结构。纯文本常省略 Markdown 段落分隔符，受支持的标题、段落、表格与代码块会用格式 2 核对。图文状态 `accepted_unverified` 可同时带有已验证的 `readback=cloud_image`，表示结构已出现，终端渲染未检查。
+
+通过 `ima_get_note_structure` 的 `view=blocks` 获取路径。仅当原始块为 `cloud_image` 且已授予媒体读取权限时，可按路径取回 MCP 图片。原件可能由腾讯转换，实际格式以返回 MIME 为准。下例路径是假设第四个块内的第二个子节点，实际路径以笔记结构为准。
+
+```json
+{"name":"ima_get_note_structure","arguments":{"note_id":"test","view":"image","pointer":"/3/children/1"}}
+```
+
+普通网页优先使用 `ima_import_urls`。为网页指定标题时，`ima_link_content` 的 `kind=web` 默认选择 `web_strategy=import_and_rename`，需要远程访问、私人管理写及显式允许的改名工具。先记住目录现有 ID，仅对本次新导入的条目改名。已导入但改名失败时只读核对，不重新导入。旧 `direct` 路径在本账号返回 220001，保留为兼容选项，禁止失败后自动串用两个写入流程。
+
 ## 读取、下载和导出
 
 ```json

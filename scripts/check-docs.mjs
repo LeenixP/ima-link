@@ -48,8 +48,8 @@ assert.equal(pkg.bugs.url, repo + "/issues");
 const githubFiles = repo + "/blob/main/";
 const readmes = ["README.md", "README.en.md"];
 const names = Object.keys(tools).sort();
-assert.equal(names.length, 34);
-assert.equal(names.filter((name) => tools[name].write).length, 12);
+assert.equal(names.length, 43);
+assert.equal(names.filter((name) => tools[name].write).length, 19);
 const inventory = read("docs/research/ima-openapi-inventory.md");
 const matrix = read("docs/research/capability-matrix.md");
 for (const name of names) {
@@ -137,7 +137,11 @@ for (const file of [...readmes, "docs/clients.md"]) {
     "codex mcp add ima_link -- ",
   ])
     assert(doc.includes(command + "npx -y " + latest), file);
-  assert(doc.includes(file === "README.en.md" ? "after the stable release" : "发布后"), file);
+  if(readmes.includes(file)) {
+    assert(doc.includes(version),file+" 缺少当前版本");
+    assert(doc.includes("npx -y "+latest+" doctor --online"),file+" 缺少在线诊断命令");
+    assert(!/0\.2\.0-dev\.0|unpublished|未发布的/.test(doc),file+" 含旧开发版提示");
+  } else assert(doc.includes("稳定版"),file);
 }
 const policy = snippets(clients, "json")[2];
 assert.equal(policy.IMA_READ_ONLY, "$" + "{IMA_READ_ONLY:-true}");

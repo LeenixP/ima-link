@@ -10,24 +10,15 @@
 
 > 搜索上次 RK3576 客户拜访记录，列出还没确认的问题。重名时先让我选，读完全文后给每个问题标注来源笔记 ID。
 
-ima-link 是第三方 MCP Server，使用 Node.js 和 stdio，无需另设服务或数据库。默认开放 21 个只读工具。完整配置下共 34 个工具，含 22 个只读和 12 个写入工具。
+ima-link 是第三方 MCP Server，使用 Node.js 和 stdio，无需另设服务或数据库。默认开放 21 个只读工具。全部开关开启后共 43 个工具，含 24 个只读和 19 个写入工具。
 
-**本分支是未发布的 0.2.0-dev.0。** 本地开发版增加了 22 种文件预检、受控传输、图文写入、跨库检索和结构化笔记读取。真实账号已验证基础只读查询。手机速记提供原文与纪要的对照方法，能否完整读出须由手机样本验证。见[验收范围](https://github.com/LeenixP/ima-link/blob/main/docs/acceptance.md)。
+**0.2.0 新增受控文件传输、图文笔记与知识库管理。** 22 种文件已在隔离个人库逐一上传、回读、下载并通过 SHA-256 比对。图文笔记、网页和公众号导入已实测。公众号原文读取可能遇到跳转。手机 AI 速记的完整转写与原生纪要尚未验证。见[真实验收](https://github.com/LeenixP/ima-link/blob/main/docs/acceptance.md)。
 
-在当前检出目录直接试用本版。
-
-```sh
-npm ci --ignore-scripts --no-audit --no-fund
-npm run build
-node dist/cli.js doctor
-node dist/cli.js doctor --online
-```
-
-最后一条会联网检查版本和笔记本访问。客户端使用 `node` 和 `dist/cli.js` 的绝对路径，见[本地配置](https://github.com/LeenixP/ima-link/blob/main/docs/clients.md#从本地构建启动)。
+腾讯 ima-skills 1.1.11 的 16 条业务路径和 11 条实测扩展路径分开管理。新建笔记本、私人库、目录、标签、改名和同库移动等扩展默认关闭，服务端可能随时调整。见[管理指南](https://github.com/LeenixP/ima-link/blob/main/docs/management.md)。
 
 ## 安装
 
-需要 **Node.js 22.14.0+** 和 npm。以下配置使用 `@latest`，在稳定版发布后即可使用。测试候选版时可改用 `@next`，或按[源码接入指南](https://github.com/LeenixP/ima-link/blob/main/docs/clients.md#从本地构建启动)运行。
+需要 **Node.js 22.14.0+** 和 npm。使用 `@latest` 跟随稳定版，也可以[从源码运行](https://github.com/LeenixP/ima-link/blob/main/docs/clients.md#从本地构建启动)。
 
 **使用 npx**（推荐） · 无需全局安装。首次使用时可先检查环境。
 
@@ -42,7 +33,7 @@ npm install ima-link@latest
 npm exec --offline -- ima-link doctor
 ```
 
-`doctor` 只检查本机环境。`npx` 可能联网获取包。更新后重启客户端或重新连接服务即可，无需修改配置。
+`doctor` 只检查本机环境。配置凭证后可用 `npx -y ima-link@latest doctor --online` 验证联网和笔记本读取权限。`npx` 可能联网获取包。更新后重启客户端或重新连接服务即可，无需修改配置。
 
 ## 客户端配置
 
@@ -110,9 +101,9 @@ codex mcp add ima_link -- npx -y ima-link@latest
 
 > 在客户拜访笔记本新建今天的纪要，把双千兆需求追加进去，再关联到已授权的项目知识库。先和我确认笔记本、目录和共享范围。每一步只提交一次，验证成功后再继续。遇到不确定结果就停下，保留原笔记 ID。
 
-**核对手机速记**
+**查询会议记录**
 
-> 先在指定笔记本按创建时间查找今天的拜访速记。分别读取纯文本与 JSON，列出转写和纪要的来源路径与笔记 ID。没有找到逐字稿就明确告诉我。
+> 先在指定笔记本按创建时间查找今天的拜访笔记。分别读取纯文本与 JSON，列出转写和纪要的来源路径与笔记 ID。没有找到逐字稿就明确告诉我。
 
 **归档项目文件**
 
@@ -128,6 +119,9 @@ codex mcp add ima_link -- npx -y ima-link@latest
 | `IMA_ALLOWED_BASE_IDS` | 允许写入的知识库 ID，用英文逗号分隔 | 留空禁止写库，不限制新建和追加 |
 | `IMA_UPLOAD_ROOT`、`IMA_DOWNLOAD_ROOT` | 独立输入、输出目录，均需开启写入 | 默认禁止本地文件操作 |
 | `IMA_ALLOW_REMOTE`、`IMA_ALLOW_MEDIA_READ` | 分别控制公网导入与授权原件读取 | 默认关闭，启用下载目录同时允许读取原件 |
+| `IMA_ENABLE_MANAGEMENT` | 开启实测扩展，写入仍需写开关和相应授权 | 默认关闭 |
+| `IMA_ALLOW_CREATE_BASE` | 独立的新建个人库权限，需开启管理写入 | 默认关闭 |
+| `IMA_PRIVATE_BASE_ONLY` | 写库前检查创建者、单人和私人属性 | 设置为 `true` 开启 |
 | `IMA_TOOLS` | 仅注册列出的工具名，英文逗号分隔 | 未设置时按权限注册 |
 
 详见[文件和图文使用指南](https://github.com/LeenixP/ima-link/blob/main/docs/media.md)。
@@ -139,7 +133,7 @@ codex mcp add ima_link -- npx -y ima-link@latest
 ## 工具
 
 <details>
-<summary>展开全部 34 个工具及用途</summary>
+<summary>展开全部 43 个工具及用途</summary>
 
 | 工具 | 用途 | 权限 |
 | --- | --- | --- |
@@ -148,7 +142,7 @@ codex mcp add ima_link -- npx -y ima-link@latest
 | `ima_search_notes` | 按标题或正文搜索笔记 | 只读 |
 | `ima_get_note` | 按码点读取纯文本 | 只读 |
 | `ima_get_notes` | 批量读取笔记 | 只读 |
-| `ima_get_note_structure` | 按路径浏览 JSON 内容块 | 只读 |
+| `ima_get_note_structure` | 按路径读取 JSON 内容块或图片 | 只读 |
 | `ima_get_recording_evidence` | 对照速记原文和纪要定位词 | 只读 |
 | `ima_search_knowledge_bases` | 按关键词查找可见知识库 | 只读 |
 | `ima_get_knowledge_bases` | 批量查询知识库 | 只读 |
@@ -171,12 +165,21 @@ codex mcp add ima_link -- npx -y ima-link@latest
 | `ima_upload_files` | 单个或批量上传 | 库写＋输入目录 |
 | `ima_import_directory` | 非递归导入本地目录 | 库写＋输入目录 |
 | `ima_import_urls` | 批量导入网页、公众号或远程文件 | 库写＋远程 |
-| `ima_link_content` | 关联已有会话或自定义标题网页 | 库写，网页需远程 |
+| `ima_link_content` | 关联会话或导入自定义标题网页 | 库写，网页默认需远程和管理权限 |
 | `ima_create_rich_note` | 新建图文笔记 | 写＋来源权限 |
 | `ima_append_rich_note` | 顺序追加图文 | 写＋来源权限 |
 | `ima_create_notes` | 批量新建图文或普通笔记 | 写＋来源权限 |
 | `ima_search_all` | 联合、跨库、目录内检索或最近更新 | 只读 |
 | `ima_get_tree` | 递归浏览目录 | 只读 |
+| `ima_create_notebook` | 新建笔记本，精确重名时回查 | 管理写 |
+| `ima_create_knowledge_base` | 新建仅本人可见的个人库 | 管理写＋独立建库开关 |
+| `ima_create_folder` | 创建一级或嵌套目录 | 私人管理写 |
+| `ima_list_tags` | 列出或筛选标签 | 管理读 |
+| `ima_manage_tags` | 关联、移除或改名标签 | 私人管理写 |
+| `ima_rename_knowledge` | 重命名文件或目录 | 私人管理写 |
+| `ima_move_knowledge` | 移动文件至同库已有子目录 | 私人管理写 |
+| `ima_search_square` | 查找公开知识库 | 管理读 |
+| `ima_update_base_description` | 替换私人库简介 | 私人管理写 |
 
 </details>
 

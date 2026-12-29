@@ -10,6 +10,25 @@
 | `npm run test:live:media` | 指定测试库、目录和合成样本 | 按格式单独上传、回读、下载校验、查重和检索 |
 | `npm run test:live:urls` | 指定测试库、目录及 2–11 条公开 HTTPS 地址 | 首条单独导入，其余一次提交，逐个核对回执 |
 
+## 自动建立和复用独立范围
+
+先配置普通 OpenAPI 凭证。以下命令只在单独 PowerShell 会话中执行，默认测试及公共 CI 不运行。不要把真实值写进仓库。实际需要写入时临时设置开关，用完关闭。
+
+```powershell
+$env:IMA_LIVE_AUTO = 'true'
+$env:IMA_LIVE_WRITE = 'true'
+npm run test:live:setup
+npm run test:live:read
+npm run test:live:cloud
+npm run test:live:write
+```
+
+- [管理指南](management.md)说明权限、资源名称、状态锁和恢复顺序。setup 写前保存意图，写后核对 ID，无法确认同名资源属于本轮时不接管。新建范围不会改变长期环境配置。明确拒绝且问题已修正时，`IMA_LIVE_RETRY_REJECTED=true` 仅对已记录的确定拒绝生效。
+- `test:live:cloud` 使用独立样本目录，自动按类型定位 documents、images 和 audio。命令支持 `IMA_LIVE_EXTENSIONS=pdf,png`。仅复验云端存量时设置 `IMA_LIVE_READ_ONLY=true`，仍需云端验收配置中的 `IMA_LIVE_WRITE=true` 授予进程写本地暂存文件的权限。使用后清除该变量。每次按稳定 ID 核验并区分原上传证据和本次检查。详见[逐项记录](cloud-formats.md)。
+- 自动模式在 notes 进行笔记关联，在 websites 验证公开网址。`test:live:urls` 的地址由专用测试进程设置。笔记与网址的写入意图保存在 `.tmp/live-intents`，未确认的步骤不会自动重放。已受理图文只核实了结构时单列端侧渲染未验证。
+- 需要重新测试手机记录时，`npm run test:live:phone` 是独立命令，默认只读。它先排除测试笔记本，查找当天唯一、带完整测试标识的候选。仅在明确启用本轮写授权、目标身份和录音线索全部通过后才会尝试关联。它不能把字面线索认证为逐字稿。未取得证据时退出 2。当前手机真实测试已暂停。下文的参考文本模式仅适合另有独立对照的场景。
+- Linux 可在临时子 shell 中使用 `export IMA_LIVE_AUTO=true IMA_LIVE_WRITE=true` 后执行相同 npm 命令。退出子 shell 撤权。
+
 ## 先隔离账号和数据
 
 1. 在仓库根目录按开发说明安装依赖并运行 `npm run build`。默认入口是 `dist/cli.js`。验收外部制品时可用 `IMA_LIVE_CLI` 指向**已核对来源**的安装包内 `dist/cli.js`。该进程会得到真实凭证，不能指向不可信代码。

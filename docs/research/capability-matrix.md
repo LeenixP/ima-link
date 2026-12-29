@@ -4,14 +4,14 @@
 
 | 指标 | 0.1.1 基线 | 当前源码 | 统计依据 |
 | --- | ---: | ---: | --- |
-| MCP 工具总数 | 14 | 34 | [注册表](../../src/server.ts) 全部开关满足时，含本地工具 |
-| 只读 / 写入 | 11 / 3 | 22 / 12 | 按工具的 write 标记。下载和导出写本地文件，归入写入 |
+| MCP 工具总数 | 14 | 43 | [注册表](../../src/server.ts) 全部开关满足时，含本地工具 |
+| 只读 / 写入 | 11 / 3 | 24 / 19 | 按工具的 write 标记。下载和导出写本地文件，归入写入 |
 | 默认可见工具 | 11 | 21 | 默认只读，无工具过滤。只读的本地预检也要求显式配置上传根目录 |
 | 业务路径 | 13/16 | 16/16 | 笔记 6、知识库 10。版本检查单列，不计 COS PUT 与资源 GET |
 | 可发送的顶层 / 叶子请求字段 | 37/55、38/61 | 55/55、61/61 | 计各分支、固定值与内部计算值，不表示都能由用户直接指定 |
 | 已利用的成功响应顶层字段 | 30/35 | 35/35 | 至少使用一项子字段，包括仅在服务端使用的媒体授权 |
-| 上传 / 条件下载 | 0/22、0/22 | 22/22、22/22 | 按官方预检脚本 EXT_MAP 的后缀计，11 个文件媒体类型。下载须取得授权地址，逐格式真实验收待做 |
-| 图文、网页导入 | 无专用实现 | 图文分批、页面和文件链接分流 | 合成链路通过，客户端渲染、真实导入和索引仍待验 |
+| 上传 / 条件下载 | 0/22、0/22 | 22/22、22/22 | 按官方预检脚本 EXT_MAP 的后缀计，11 个文件媒体类型。下载须取得授权地址，22/22 真实验收通过 |
+| 图文、网页导入 | 无专用实现 | 图文分批、页面和文件链接分流 | 云端结构、图片读取及真实导入通过，客户端渲染未核对 |
 | 手机 AI 速记 | 未验证 | 具备证据定位工具 | 缺少必要测试样本，逐字稿与纪要分别待证 |
 
 ## 阅读方法
@@ -86,19 +86,19 @@
 
 | 功能、产品状态及分类 | 项目工具 | 上游 | 输入参数 | 关键输出 | 权限、文件及上游限制 | 推荐使用方法 | 真实测试 | 最终 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 笔记本列表、层级、增量，支持 A | 旧 `ima_list_notebooks` | N1 | 列表页、`version?` | `note_folder_infos, next_version, need_update`、页信息 | R，最多 20 | 先取稳定 ID。0 类顶层空父按条件兼容，计数及时间支持安全数字串 | SDK 列表通过，增量待测 | 实 |
-| 全部或指定笔记本、元数据与最近内容，支持 A/B/C | 旧 `ima_list_notes` | N2 | `folder_id?, sort_type?`、列表页、笔记筛选 | `note_book_list`、页信息、可选 `scope` | R，1–20。排序 0 修改、1 创建、2 标题。参考表只明确默认 0 | 取 `note_id, title, summary, create_time, modify_time`、封面与扩展。按笔记时间选候选 | 待测 | 合 |
-| 标题或正文搜索，支持 A/B | 旧 `ima_search_notes` | N3 | `query, field?, sort_type?, folder_id?, start?, end?`、笔记筛选 | `search_note_infos, total_hit_num, next_start, match_field, is_end, scope` | R。每页跨度 1–20，排序 0–3。按大小排序效果待核 | 分别传 `title/content`。总数为上游筛选前值。空归属不能证明在指定笔记本，高亮不能代替正文 | 真实 MCP 标题、正文搜索调用均通过，测试标记未精确命中。正文读取待测 | 实 |
-| 本人纯文本，支持 A | 旧 `ima_get_note` | N4，0 | `note_id`、正文页 | `note_id, format`、正文页 | R，作者。响应整包上限 32 MiB | 用 `next_offset` 和 `revision` 逐页取完 | 待测 | 合 |
-| JSON、节点与内容块，格式支持 B/C | 新 `ima_get_note_structure` | N4，2 | `note_id, pointer?, view?, block_limit?`、正文页 | `node_type, pointer, blocks` 或 `content, fragment, value` 等 | R，作者。每页最多 50 子项。无固定笔记块模型 | `blocks` 浏览直接子项，`text` 取字符串，`json` 分页后再拼接解析。指针相对脱敏树 | 待测 | 合 |
-| 批量分段读取，组合 C | 新 `ima_get_notes` | N4 | `note_ids[], format?, offset?, max_chars?` | `items[], failed`，每项含正文页或错误 | R，1–10 个不同 ID，`text/json` | 按返回顺序逐项处理，长文按 ID 单独续读 | 待测 | 合 |
+| 笔记本列表、层级、增量，支持 A | 旧 `ima_list_notebooks` | N1 | 列表页、`version?` | `note_folder_infos, next_version, need_update`、页信息 | R，最多 20 | 先取稳定 ID。0 类顶层空父按条件兼容，计数及时间支持安全数字串 | 列表和定位通过，增量待测 | 实 |
+| 全部或指定笔记本、元数据与最近内容，支持 A/B/C | 旧 `ima_list_notes` | N2 | `folder_id?, sort_type?`、列表页、笔记筛选 | `note_book_list`、页信息、可选 `scope` | R，1–20。排序 0 修改、1 创建、2 标题。参考表只明确默认 0 | 取 `note_id, title, summary, create_time, modify_time`、封面与扩展。按笔记时间选候选 | 隔离样本路径通过 | 实 |
+| 标题或正文搜索，支持 A/B | 旧 `ima_search_notes` | N3 | `query, field?, sort_type?, folder_id?, start?, end?`、笔记筛选 | `search_note_infos, total_hit_num, next_start, match_field, is_end, scope` | R。每页跨度 1–20，排序 0–3。按大小排序效果待核 | 分别传 `title/content`。总数为上游筛选前值。空归属不能证明在指定笔记本，高亮不能代替正文 | 按 ID 复查命中标题和正文，存在索引延迟 | 实 |
+| 本人纯文本，支持 A | 旧 `ima_get_note` | N4，0 | `note_id`、正文页 | `note_id, format`、正文页 | R，作者。响应整包上限 32 MiB | 用 `next_offset` 和 `revision` 逐页取完 | 隔离样本路径通过 | 实 |
+| JSON、节点与内容块，格式支持 B/C | 新 `ima_get_note_structure` | N4，2 | `note_id, pointer?, view?, block_limit?`、正文页 | `node_type, pointer, blocks` 或 `content, fragment, value` 等 | R，作者。每页最多 50 子项。无固定笔记块模型 | `blocks` 浏览直接子项，`text` 取字符串，`json` 分页后再拼接解析。指针相对脱敏树 | JSON 及两种图片来源均回读 | 实 |
+| 批量分段读取，组合 C | 新 `ima_get_notes` | N4 | `note_ids[], format?, offset?, max_chars?` | `items[], failed`，每项含正文页或错误 | R，1–10 个不同 ID，`text/json` | 按返回顺序逐项处理，长文按 ID 单独续读 | 隔离样本路径通过 | 实 |
 | 速记内容定位，产品有速记 C/F | 新 `ima_get_recording_evidence` | N4，0/2 | `note_id, source?, markers?, start?, limit?` | `sources.text/json, hits, pointer, offset, partial` 及各自续页 | R，1–10 个字面词，每页最多 50 项。仅每个键或字符串中各词的首次命中 | 用手机原文独有短句及纪要独有标题核对。命中不证明完整性 | 合成定位通过，手机缺样 | 试 |
-| Markdown 新建及指定本，支持 A/B | 旧 `ima_create_note` | N5 → N4、按需 N2 | `content, folder_id?, folder_name?` | `note_id, status`、可选恢复提示 | W，非空，最多 256000 个 UTF-16 码元，格式 1 | 优先笔记本 ID，仅名称无法核实唯一归属 | 待测 | 合 |
-| Markdown 末尾追加，支持 A | 旧 `ima_append_note` | N4 → N6 → N4 | `note_id, content` | `note_id, status` | W，作者，同上。无幂等键或覆盖能力 | 先核对旧正文，追加后检查前缀和新增段落。禁止自动重放 | 待测 | 合 |
-| 创建图文、表格、列表、引用、链接与代码，Markdown 支持 B/C | 新 `ima_create_rich_note` | N5 → N6、N4、按需 N2/H | 图文输入、`folder_id?, folder_name?` | `note_id, status, batches, completed_batches, verified_batches` | W，本地源加 L，远程源加 H。图片限制见下 | 先整篇预检，首批新建，其后按原顺序追加，渲染需客户端检查 | 待测 | 合 |
-| 多图交替追加，支持 B/C | 新 `ima_append_rich_note` | N6、N4、按需 H | `note_id`、图文输入 | 同上，另有 `total_batches, accepted_batches, stopped_at` 等 | W，作者，图片来源权限同上 | 查看停止位置和每批状态，任何未知结果先只读核对 | 待测 | 合 |
-| 批量创建，组合 C | 新 `ima_create_notes` | N5、按需 N6、N4、N2/H | `notes[]`，每项同图文新建 | `total, not_started, results[], status` | W，1–10 篇，各篇独立核对来源权限 | 逐篇处理失败及未知状态，禁止整批重试 | 待测 | 合 |
-| 受控笔记导出，组合 C | 新 `ima_export_notes` | N4，0/2 | `notes[{note_id,name}]` | `results[], path, size, sha256` 或错误 | R+D，1–10 篇，后缀 `.txt/.json` | 保存脱敏后的完整返回，按文件名选择格式。无 Markdown 无损导出保证 | 待测 | 合 |
+| Markdown 新建及指定本，支持 A/B | 旧 `ima_create_note` | N5 → N4、按需 N2 | `content, folder_id?, folder_name?` | `note_id, status`、可选恢复提示 | W，非空，最多 256000 个 UTF-16 码元，格式 1 | 优先笔记本 ID，仅名称无法核实唯一归属 | 隔离样本路径通过 | 实 |
+| Markdown 末尾追加，支持 A | 旧 `ima_append_note` | N4 → N6 → N4 | `note_id, content` | `note_id, status` | W，作者，同上。无幂等键或覆盖能力 | 先核对旧正文，追加后检查前缀和新增段落。禁止自动重放 | 隔离样本路径通过 | 实 |
+| 创建图文、表格、列表、引用、链接与代码，Markdown 支持 B/C | 新 `ima_create_rich_note` | N5 → N6、N4、按需 N2/H | 图文输入、`folder_id?, folder_name?` | `note_id, status, batches, completed_batches, verified_batches` | W，本地源加 L，远程源加 H。图片限制见下 | 先整篇预检，首批新建，其后按原顺序追加，渲染需客户端检查 | 核对图片节点，未验证终端渲染 | 实 |
+| 多图交替追加，支持 B/C | 新 `ima_append_rich_note` | N6、N4、按需 H | `note_id`、图文输入 | 同上，另有 `total_batches, accepted_batches, stopped_at` 等 | W，作者，图片来源权限同上 | 查看停止位置和每批状态，任何未知结果先只读核对 | 隔离样本路径通过 | 实 |
+| 批量创建，组合 C | 新 `ima_create_notes` | N5、按需 N6、N4、N2/H | `notes[]`，每项同图文新建 | `total, not_started, results[], status` | W，1–10 篇，各篇独立核对来源权限 | 逐篇处理失败及未知状态，禁止整批重试 | 隔离样本路径通过 | 实 |
+| 受控笔记导出，组合 C | 新 `ima_export_notes` | N4，0/2 | `notes[{note_id,name}]` | `results[], path, size, sha256` 或错误 | R+D，1–10 篇，后缀 `.txt/.json` | 保存脱敏后的完整返回，按文件名选择格式。无 Markdown 无损导出保证 | 隔离样本路径通过 | 实 |
 
 **图片与普通文字**　`note-images.cjs` 规定 PNG、JPEG、WebP 单张原始字节严格小于 3 MiB。新图文工具支持授权本地路径、受控本机 file URI、行内 Markdown 图片、规范 Base64 Data URL 和经校验的公网 HTTPS 图片。单篇最多 16 张，合计不超过 12 MiB，最多 128 个输入块，输入总长上限为 18 × 1024² 个 UTF-16 码元。连续文字仍限 256000 码元，二进制按解码前后的独立预算校验，单图独立一批。不能用纯文本回读证明图片或表格实际渲染。图文批次无法证实渲染时保留 `accepted_unverified`。单篇超限 `210009/100009` 后停止同篇追加。
 
@@ -108,17 +108,17 @@
 
 | 功能、产品状态及分类 | 项目工具 | 上游 | 输入参数 | 关键输出 | 权限、文件及上游限制 | 推荐使用方法 | 真实测试 | 最终 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 可见知识库检索与列表，支持 A | 旧 `ima_search_knowledge_bases` | K1 | `query?`、列表页 | `info_list`、页信息 | R，最多 20 | 空字符串列可见范围，不能等同广场或可写库 | SDK 搜库通过，全部筛选待测 | 实 |
-| 详情、描述与推荐问题，支持 A/B | 旧 `ima_get_knowledge_bases` | K2 | `ids[]` | `infos[], missing_ids` | R，1–20 个唯一 ID | 保留安全封面及明确存在的个人、共享、角色线索。缺失 ID 的原因未知 | 待测 | 合 |
-| 可添加库，支持 A | 旧 `ima_list_addable_bases` | K3 | 列表页 | `addable_knowledge_base_list`、页信息 | R，最多 50 | 写前再核对本地白名单和目标路径 | SDK 列表通过，未验证写权限 | 实 |
-| 浏览目录与子目录定位，支持 A/B | 旧 `ima_list_knowledge` | K4 | 库目标、列表页 | `knowledge_list, current_path`、页信息 | R，最多 50，混排文件和文件夹 | 按目录 ID、面包屑、父级核对，可用时读文件数、子目录数及置顶状态 | 待测 | 合 |
-| 库内搜索，支持 A | 旧 `ima_search_knowledge` | K5 | `knowledge_base_id, query, cursor?` | `info_list, highlight_content`、可用页信息 | R，无上游 limit。命中可含目录 | 若 `pagination=not_provided`，标记范围不完整。只把片段当检索依据 | 待测 | 合 |
-| 媒体元数据，支持 A/B | 旧 `ima_get_media_info` | K6 | `media_id` | `media_id, media_type, type_name, note_id?` 及可用元数据 | R，所有已知类型和未知整数，未保证每项可读 | 保留数字，按实际类型分流，不回传授权信息 | 待测 | 合 |
-| 入库笔记纯文本，组合 C | 旧 `ima_read_knowledge_note` | K6 → N4 | `media_id`、正文页 | 媒体、`note_id`、正文页 | R，限 11，需本人笔记 | 以 `notebook_ext_info.notebook_id` 取笔记 ID。格式 2 另走结构工具 | 待测 | 合 |
-| 已有笔记关联到库或子目录，支持 A | 旧 `ima_add_note_to_knowledge` | K3、K2、K4 → K9 → K6、K4 | 库目标、`note_id, title` | `media_id, note_id, status`、位置证据 | K，类型 11，不上传二进制 | 核实共享范围，再双向核对笔记 ID 与目录中的媒体 ID | 待测 | 合 |
-| 全局、跨库、联合、最近与条件筛选，组合 C | 新 `ima_search_all` | N2/N3、K1、K4/K5、K6 | `scope?, query?, field?, notebook_id?, knowledge_base_ids?`、聚合参数 | `items, unverified, match_basis, scope, pages, matched, total, truncated, issues` 等 | R，指定库 1–20 个，指定目录须限定一个库。时间和类型可能缺失 | 无关键词时按已扫描的时间倒序。目录范围以父级和子树核对。个人笔记标题、正文可分开查 | 待测 | 合 |
-| 目录树、递归浏览，组合 C | 新 `ima_get_tree` | K4、按需 K6 | `knowledge_base_id`、聚合参数 | `items, path, depth, listed_folder_id, limits, pending_sources` 等 | R，`max_depth=1` 只看直属条目 | 以路径、深度和父级还原树。检查循环、缺失和页预算 | 待测 | 合 |
-| 已知 AI 会话、定标题网页或公众号关联，公开分支 B | 新 `ima_link_content` | K9、K6、K4，网页另用 H | 库目标、`kind, content_id, title` | `media_type, media_id, status` | K，`session` 为 12，`web` 为 2/6 且另需 H。无会话 ID 发现契约 | 页面优先 K10。会话只接受已获授权的稳定 ID，关联不表示会话可读 | 待测 | 试 |
+| 可见知识库检索与列表，支持 A | 旧 `ima_search_knowledge_bases` | K1 | `query?`、列表页 | `info_list`、页信息 | R，最多 20 | 空字符串列可见范围，不能等同广场或可写库 | 隔离样本路径通过 | 实 |
+| 详情、描述与推荐问题，支持 A/B | 旧 `ima_get_knowledge_bases` | K2 | `ids[]` | `infos[], missing_ids` | R，1–20 个唯一 ID | 保留安全封面及明确存在的个人、共享、角色线索。缺失 ID 的原因未知 | 隔离样本路径通过 | 实 |
+| 可添加库，支持 A | 旧 `ima_list_addable_bases` | K3 | 列表页 | `addable_knowledge_base_list`、页信息 | R，最多 50 | 写前再核对本地白名单和目标路径 | 隔离样本路径通过 | 实 |
+| 浏览目录与子目录定位，支持 A/B | 旧 `ima_list_knowledge` | K4 | 库目标、列表页 | `knowledge_list, current_path`、页信息 | R，最多 50，混排文件和文件夹 | 按目录 ID、面包屑、父级核对，可用时读文件数、子目录数及置顶状态 | 隔离样本路径通过 | 实 |
+| 库内搜索，支持 A | 旧 `ima_search_knowledge` | K5 | `knowledge_base_id, query, cursor?` | `info_list, highlight_content`、可用页信息 | R，无上游 limit。命中可含目录 | 若 `pagination=not_provided`，标记范围不完整。只把片段当检索依据 | 隔离样本路径通过 | 实 |
+| 媒体元数据，支持 A/B | 旧 `ima_get_media_info` | K6 | `media_id` | `media_id, media_type, type_name, note_id?` 及可用元数据 | R，所有已知类型和未知整数，未保证每项可读 | 保留数字，按实际类型分流，不回传授权信息 | 隔离样本路径通过 | 实 |
+| 入库笔记纯文本，组合 C | 旧 `ima_read_knowledge_note` | K6 → N4 | `media_id`、正文页 | 媒体、`note_id`、正文页 | R，限 11，需本人笔记 | 以 `notebook_ext_info.notebook_id` 取笔记 ID。格式 2 另走结构工具 | 隔离样本路径通过 | 实 |
+| 已有笔记关联到库或子目录，支持 A | 旧 `ima_add_note_to_knowledge` | K3、K2、K4 → K9 → K6、K4 | 库目标、`note_id, title` | `media_id, note_id, status`、位置证据 | K，类型 11，不上传二进制 | 核实共享范围，再双向核对笔记 ID 与目录中的媒体 ID | 隔离样本路径通过 | 实 |
+| 全局、跨库、联合、最近与条件筛选，组合 C | 新 `ima_search_all` | N2/N3、K1、K4/K5、K6 | `scope?, query?, field?, notebook_id?, knowledge_base_ids?`、聚合参数 | `items, unverified, match_basis, scope, pages, matched, total, truncated, issues` 等 | R，指定库 1–20 个，指定目录须限定一个库。时间和类型可能缺失 | 无关键词时按已扫描的时间倒序。目录范围以父级和子树核对。个人笔记标题、正文可分开查 | 隔离样本路径通过 | 实 |
+| 目录树、递归浏览，组合 C | 新 `ima_get_tree` | K4、按需 K6 | `knowledge_base_id`、聚合参数 | `items, path, depth, listed_folder_id, limits, pending_sources` 等 | R，`max_depth=1` 只看直属条目 | 以路径、深度和父级还原树。检查循环、缺失和页预算 | 隔离样本路径通过 | 实 |
+| 已知 AI 会话、定标题网页或公众号关联，公开分支 B | 新 `ima_link_content` | K9、K6、K4，网页另用 H | 库目标、`kind, content_id, title` | `media_type, media_id, status` | K，`session` 为 12，`web` 为 2/6 且另需 H。无会话 ID 发现契约 | 页面优先 K10。会话只接受已获授权的稳定 ID，关联不表示会话可读 | 先导入再改名成功。直挂 220001，会话待测 | 试 |
 
 **检索结果的边界**　`match_basis` 区分个人标题、正文、目录列举、库内标题包含、内容片段和上游未说明的命中。按来源查看 `note_id, media_id, knowledge_base_id, parent_folder_id` 及名称。范围和完整性看 `scope, pages_read, pagination_complete, permission_denied, limits, issue_count, missing_metadata, truncated`。`total=null` 表示未知。`unverified` 表示元数据缺失或身份待核，不能合并进确认命中。`next_offset` 是对同参数重扫结果的偏移。并发编辑时仍可能变化。
 
@@ -128,49 +128,67 @@
 
 | 功能、产品状态及分类 | 项目工具 | 上游 | 输入参数 | 关键输出 | 权限、文件及上游限制 | 推荐使用方法 | 真实测试 | 最终 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 本地文件真实性预检，桥接 C | 新 `ima_validate_file` | — | `path` | `extension, media_type, mime, size, duration?` | O+L，22 项见下表 | 先检查允许路径、非空、结构和时长，不发送文件 | 本地 | 合 |
-| 文件重名检查，支持 B | 新 `ima_check_duplicates` | K7 | 库目标、`params[{name,media_type}]` | `results[].is_repeated` 等 | R，1–2000 个文件项，仅查名称，音频规则冲突 | 按名称匹配，非内容去重。缺项或类型不明不放行 | 待测 | 合 |
-| 单文件、多文件上传，支持 B/C | 新 `ima_upload_files` | 上传链 | 库目标、`files[], on_duplicate?` | `processed, verified, cancelled, results[]`，含阶段、文件名、ID、状态 | K+L，1–100 个文件，11 类。副本需显式选择 | 默认 `skip`，`keep_both` 加时间戳再查。仅在确认 COS 成功后挂库，不覆盖 | 逐格式待测 | 合 |
-| 目录归档，组合 C | 新 `ima_import_directory` | 上传链 | 库目标、`directory, on_duplicate?` | 同上，逐项隔离 | K+L，单层最多 100 个文件，不递归写入或创建目录 | 逐层指定既有目标，先核对源目录共享范围 | 待测 | 合 |
-| 普通网页、公众号与文件型 URL，支持 B/C | 新 `ima_import_urls` | H → K10 或上传链，K6、K4 回读 | 库目标、`urls[]` | `results[].index, status, ret_code?, media_id?` 等 | K+H，1–10 条。HTML 页面和附件分别处理，视频链接受限 | 按零起始索引核对，2/6 逐条检查，文件进临时目录预检，根目录传参待验 | 待测 | 合 |
-| 原文、MCP 图片与条件字段，支持 B/C/F | 新 `ima_read_media` | K6 → N4 或 G | `media_id, source?`、正文页 | `source, format, field?`、正文页或 MCP image | R，G 另需 M。文本最多 10 MiB，图片最多 5 MiB | `original` 读获准正文或图像。`summary/parsed` 只读真实字段，具体可用性另列 | 待测 | 合 |
-| 单项或批量原件下载，条件支持 B/C | 新 `ima_download_files` | K6 → G | `files[{media_id,name,sha256?}]` | `results[], path, size, sha256, integrity` 或错误 | R+D，1–20 项，授权地址及必要头必须允许访问，禁止覆盖 | 传已知 SHA-256 核对原样保存。失败先核对已保存项，仅对失败读取重新取权 | 逐格式待测 | 合 |
-| 运行时能力与模块发现，桥接 C | 新 `ima_get_capabilities` | — | 空对象 | `tools, endpoints, readOnly, configured, experimental, unavailable` 等 | O | 同离线 `doctor` 检查本地配置与当前启用项，不能推断账号权限 | 本地 | 合 |
-| 文件与图片限制查询，桥接 C | 新 `ima_get_supported_formats` | — | 空对象 | `formats, inline_image, text_types, image_types, download` | O | 总是先检查注册表，避免把类型名当作写入许可 | 本地 | 合 |
-| 联网检查与添加权限核对，桥接 C | 新 `ima_check_connection` | U、N1、可选 K3 | `knowledge_base_id?` | `authenticated, notebooks_readable, skill_version, latest_version, locally_allowed?, addable?` | R，不执行写入 | `doctor --online` 可检查版本和基础读取。指定库时独立看本地和上游结果 | U 返回 1.1.11，N1、K3 分项通过，组合待验 | 合 |
+| 本地文件真实性预检，桥接 C | 新 `ima_validate_file` | — | `path` | `extension, media_type, mime, size, duration?` | O+L，22 项见下表 | 先检查允许路径、非空、结构和时长，不发送文件 | 本机 | 实 |
+| 文件重名检查，支持 B | 新 `ima_check_duplicates` | K7 | 库目标、`params[{name,media_type}]` | `results[].is_repeated` 等 | R，1–2000 个文件项，仅查名称，音频规则冲突 | 按名称匹配，非内容去重。缺项或类型不明不放行 | 隔离样本路径通过 | 实 |
+| 单文件、多文件上传，支持 B/C | 新 `ima_upload_files` | 上传链 | 库目标、`files[], on_duplicate?` | `processed, verified, cancelled, results[]`，含阶段、文件名、ID、状态 | K+L，1–100 个文件，11 类。副本需显式选择 | 默认 `skip`，`keep_both` 加时间戳再查。仅在确认 COS 成功后挂库，不覆盖 | 隔离样本路径通过 | 实 |
+| 目录归档，组合 C | 新 `ima_import_directory` | 上传链 | 库目标、`directory, on_duplicate?` | 同上，逐项隔离 | K+L，单层最多 100 个文件，不递归写入或创建目录 | 逐层指定既有目标，先核对源目录共享范围 | 两个重名文件均跳过 | 实 |
+| 普通网页、公众号与文件型 URL，支持 B/C | 新 `ima_import_urls` | H → K10 或上传链，K6、K4 回读 | 库目标、`urls[]` | `results[].index, status, ret_code?, media_id?` 等 | K+H，1–10 条。HTML 页面和附件分别处理，视频链接受限 | 按零起始索引核对，2/6 逐条检查，文件进临时目录预检，根目录传参待验 | 网页、文章及远程文件入库，微信原件受限 | 实 |
+| 原文、MCP 图片与条件字段，支持 B/C/F | 新 `ima_read_media` | K6 → N4 或 G | `media_id, source?`、正文页 | `source, format, field?`、正文页或 MCP image | R，G 另需 M。文本最多 10 MiB，图片最多 5 MiB | `original` 读获准正文或图像。`summary/parsed` 只读真实字段，具体可用性另列 | 文本、图片和网页 HTML 通过 | 实 |
+| 单项或批量原件下载，条件支持 B/C | 新 `ima_download_files` | K6 → G | `files[{media_id,name,sha256?}]` | `results[], path, size, sha256, integrity` 或错误 | R+D，1–20 项，授权地址及必要头必须允许访问，禁止覆盖 | 传已知 SHA-256 核对原样保存。失败先核对已保存项，仅对失败读取重新取权 | 隔离样本路径通过 | 实 |
+| 运行时能力与模块发现，桥接 C | 新 `ima_get_capabilities` | — | 空对象 | `tools, endpoints, readOnly, configured, experimental, unavailable` 等 | O | 同离线 `doctor` 检查本地配置与当前启用项，不能推断账号权限 | 本机 | 实 |
+| 文件与图片限制查询，桥接 C | 新 `ima_get_supported_formats` | — | 空对象 | `formats, inline_image, text_types, image_types, download` | O | 总是先检查注册表，避免把类型名当作写入许可 | 本机 | 实 |
+| 联网检查与添加权限核对，桥接 C | 新 `ima_check_connection` | U、N1、可选 K3 | `knowledge_base_id?` | `authenticated, notebooks_readable, skill_version, latest_version, locally_allowed?, addable?` | R，不执行写入 | `doctor --online` 可检查版本和基础读取。指定库时独立看本地和上游结果 | 隔离样本路径通过 | 实 |
+
+## 独立启用的管理扩展
+
+与前述 16 项业务端点分开统计。下表均按普通凭证在隔离资源中实测。接口的详细参数、响应、来源、权限和失败语义见[扩展清单](management-sources.md)与[管理指南](../management.md)。部分实测是直接请求后由 MCP 回读。腾讯没有在 1.1.11 的两个业务参考中承诺这些接口。
+
+| 工具 | 用途 | POST 服务 | 输入 | 输出 | 权限 | 验收 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `ima_create_notebook` | 新建笔记本，精确重名时回查 | note/add_notebook | folder_name | folder_id、created、核验状态 | 管理写 | 通过，实验性 |
+| `ima_create_knowledge_base` | 新建仅本人可见的个人库 | wiki/create_knowledge_base | name、description? | knowledge_base_id、created、核验状态 | 管理写＋独立建库开关 | 通过，实验性 |
+| `ima_create_folder` | 创建一级或嵌套目录 | wiki/create_folder | knowledge_base_id、name、folder_id? | folder_id、created、路径核验状态 | 私人管理写 | 通过，实验性 |
+| `ima_list_tags` | 列出或筛选标签 | wiki/tag_list | knowledge_base_id、keyword?、cursor? | items、游标及末页标记 | 管理读 | 通过，实验性 |
+| `ima_manage_tags` | 关联、移除或改名标签 | wiki/tag_add、tag_remove、tag_rename | knowledge_base_id、action、tag_name、media_id?、folder_id?、title?、new_tag_name? | 状态、改变或冲突依据 | 私人管理写 | 通过，实验性 |
+| `ima_rename_knowledge` | 重命名文件或目录 | wiki/rename_knowledge | knowledge_base_id、media_id、title、name、folder_id?、reconcile_only? | ID、回读状态和恢复说明 | 私人管理写 | 通过，实验性 |
+| `ima_move_knowledge` | 移动文件至同库已有子目录 | wiki/move_knowledge | knowledge_base_id、media_id、title、dst_folder_id、folder_id?、reconcile_only? | 原位置与新位置的核对结果 | 私人管理写 | 通过，实验性 |
+| `ima_search_square` | 查找公开知识库 | wiki/search_knowledge_base_in_square | query、cursor?、limit? | 名称、ID、公开计数和下一页 | 管理读 | 通过，实验性 |
+| `ima_update_base_description` | 替换私人库简介 | wiki/update_knowledge_base_basic_info | knowledge_base_id、current_name、description、reconcile_only? | 状态、内容变化和回执核验 | 私人管理写 | 通过，实验性 |
+
+原工具另增两个扩展参数。K1 可按 `knowledge_base_id` 查角色，K4 支持 `tags`。图文写入新增 `verify_images`，结构读取新增 `view=image`。传图证据见[真实报告](../acceptance.md)。
 
 ## 逐格式读写、原文与检索
 
 表中每行的产品和接口证据都是 P5 的 `knowledge-base/references/api.md`、`scripts/preflight-check.cjs` 和当前注册表。**B 表示官方技能列为可上传文件**。上传列指 K+L 的本地上传链，或 K+H 的远程文件链。下载列的“条件”均指 R+D 经 K6 取得可用的原件地址后执行 G。若地址缺失、超限或被拒绝则不能保存。元数据和检索分别用 R 权限的 K6 和 K5。每行的请求、响应、使用建议和授权限制继承上文上传、媒体读取、下载与库内检索四行。
 
 - 文件大小按原始字节计算，1 MiB 为 1048576 字节，上限包含等号。类型 15 还要求时长可可靠确定且不超过 7200 秒。实测列逐项独立，均未用其他格式代替。
-- “原文”列指 `source=original` 的可读形式。“仅文件”表示不做本地内容解析。文本和图片仍需 G 和 M。**官方解析正文**仅在 K6 另给 `parsed_content` 时读取，**官方摘要**仅在另给 `summary` 时读取，二者未列入 K6 保证字段。两列的“试”只表示提取分支，不能推断该格式有此返回。
-- “K5 待验”表示有检索入口，文件名与正文是否索引、索引延迟、片段完整性均未实测。K6 只保证按 ID 取可用信息，状态或标题等附加字段可能没有。最终状态“合”仅指预检和文件收发的合成链路。
+- “原文”列指 `source=original` 的可读形式。“仅文件”表示不做本地内容解析。文本和图片仍需 G 和 M。**官方解析正文**仅在 K6 另给 `parsed_content` 时读取，**官方摘要**仅在另给 `summary` 时读取，二者未列入 K6 保证字段。两列“未返回”仅限本次对应样本。
+- “K5 命中”表示通过检索结果中的稳定 ID 核对，不能证明正文解析完成。实际原文件回读详见[云端记录](../cloud-formats.md)。
 
 | 格式 | 类型 | K8 规范 MIME | 上限 MiB | 本地签名或结构检查 | 上传 | 下载 | 元数据 | 原文 | 官方解析正文 | 官方摘要 | 检索 | 真实验收 | 最终 |
 | --- | ---: | --- | ---: | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `.pdf` | 1 | `application/pdf` | 200 | PDF 头与 EOF | B | 条件 | K6 | 仅文件 | 试 | 试 | K5 待验 | 待测 | 合 |
-| `.doc` | 3 | `application/msword` | 200 | CFB WordDocument | B | 条件 | K6 | 仅文件 | 试 | 试 | K5 待验 | 待测 | 合 |
-| `.docx` | 3 | `application/vnd.openxmlformats-officedocument.wordprocessingml.document` | 200 | OOXML word/document.xml | B | 条件 | K6 | 仅文件 | 试 | 试 | K5 待验 | 待测 | 合 |
-| `.ppt` | 4 | `application/vnd.ms-powerpoint` | 200 | CFB PowerPoint Document | B | 条件 | K6 | 仅文件 | 试 | 试 | K5 待验 | 待测 | 合 |
-| `.pptx` | 4 | `application/vnd.openxmlformats-officedocument.presentationml.presentation` | 200 | OOXML ppt/presentation.xml | B | 条件 | K6 | 仅文件 | 试 | 试 | K5 待验 | 待测 | 合 |
-| `.xls` | 5 | `application/vnd.ms-excel` | 10 | CFB Workbook/Book | B | 条件 | K6 | 仅文件 | 试 | 试 | K5 待验 | 待测 | 合 |
-| `.xlsx` | 5 | `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` | 10 | OOXML xl/workbook.xml | B | 条件 | K6 | 仅文件 | 试 | 试 | K5 待验 | 待测 | 合 |
-| `.csv` | 5 | `text/csv` | 10 | 文本编码与控制符 | B | 条件 | K6 | CSV 文本 | 试 | 试 | K5 待验 | 待测 | 合 |
-| `.md` | 7 | `text/markdown` | 10 | 文本编码与控制符 | B | 条件 | K6 | Markdown 文本 | 试 | 试 | K5 待验 | 待测 | 合 |
-| `.markdown` | 7 | `text/markdown` | 10 | 文本编码与控制符 | B | 条件 | K6 | Markdown 文本 | 试 | 试 | K5 待验 | 待测 | 合 |
-| `.png` | 9 | `image/png` | 30 | PNG 块与终止块 | B | 条件 | K6 | MCP 图片 | 试 | 试 | K5 待验 | 待测 | 合 |
-| `.jpg` | 9 | `image/jpeg` | 30 | JPEG 帧与起止标记 | B | 条件 | K6 | MCP 图片 | 试 | 试 | K5 待验 | 待测 | 合 |
-| `.jpeg` | 9 | `image/jpeg` | 30 | JPEG 帧与起止标记 | B | 条件 | K6 | MCP 图片 | 试 | 试 | K5 待验 | 待测 | 合 |
-| `.webp` | 9 | `image/webp` | 30 | RIFF WEBP 图像块 | B | 条件 | K6 | MCP 图片 | 试 | 试 | K5 待验 | 待测 | 合 |
-| `.txt` | 13 | `text/plain` | 10 | 文本编码与控制符 | B | 条件 | K6 | 文本 | 试 | 试 | K5 待验 | 待测 | 合 |
-| `.xmind` | 14 | `application/x-xmind` | 10 | ZIP 内容与清单配对 | B | 条件 | K6 | 仅文件 | 试 | 试 | K5 待验 | 待测 | 合 |
-| `.mp3` | 15 | `audio/mpeg` | 200 | MPEG Layer III 帧 | B | 条件 | K6 | 仅音频文件 | 试 | 试 | K5 待验 | 待测 | 合 |
-| `.m4a` | 15 | `audio/x-m4a` | 200 | 音轨与 mdhd 时长 | B | 条件 | K6 | 仅音频文件 | 试 | 试 | K5 待验 | 待测 | 合 |
-| `.wav` | 15 | `audio/wav` | 200 | RIFF WAVE 与采样参数 | B | 条件 | K6 | 仅音频文件 | 试 | 试 | K5 待验 | 待测 | 合 |
-| `.aac` | 15 | `audio/aac` | 200 | ADTS 帧 | B | 条件 | K6 | 仅音频文件 | 试 | 试 | K5 待验 | 待测 | 合 |
-| `.html` | 20 | `text/html` | 10 | 可解码文本及标签 | B | 条件 | K6 | 原始 HTML | 试 | 试 | K5 待验 | 待测 | 合 |
-| `.epub` | 21 | `application/epub+zip` | 50 | ZIP 首项 mimetype 与容器 | B | 条件 | K6 | 仅文件 | 试 | 试 | K5 待验 | 待测 | 合 |
+| `.pdf` | 1 | `application/pdf` | 200 | PDF 头与 EOF | B | 条件 | K6 | 仅文件 | 未返回 | 未返回 | K5 命中 | 上传、回读、SHA256 通过 | 实 |
+| `.doc` | 3 | `application/msword` | 200 | CFB WordDocument | B | 条件 | K6 | 仅文件 | 未返回 | 未返回 | K5 命中 | 上传、回读、SHA256 通过 | 实 |
+| `.docx` | 3 | `application/vnd.openxmlformats-officedocument.wordprocessingml.document` | 200 | OOXML word/document.xml | B | 条件 | K6 | 仅文件 | 未返回 | 未返回 | K5 命中 | 上传、回读、SHA256 通过 | 实 |
+| `.ppt` | 4 | `application/vnd.ms-powerpoint` | 200 | CFB PowerPoint Document | B | 条件 | K6 | 仅文件 | 未返回 | 未返回 | K5 命中 | 上传、回读、SHA256 通过 | 实 |
+| `.pptx` | 4 | `application/vnd.openxmlformats-officedocument.presentationml.presentation` | 200 | OOXML ppt/presentation.xml | B | 条件 | K6 | 仅文件 | 未返回 | 未返回 | K5 命中 | 上传、回读、SHA256 通过 | 实 |
+| `.xls` | 5 | `application/vnd.ms-excel` | 10 | CFB Workbook/Book | B | 条件 | K6 | 仅文件 | 未返回 | 未返回 | K5 命中 | 上传、回读、SHA256 通过 | 实 |
+| `.xlsx` | 5 | `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` | 10 | OOXML xl/workbook.xml | B | 条件 | K6 | 仅文件 | 未返回 | 未返回 | K5 命中 | 上传、回读、SHA256 通过 | 实 |
+| `.csv` | 5 | `text/csv` | 10 | 文本编码与控制符 | B | 条件 | K6 | CSV 文本 | 未返回 | 未返回 | K5 命中 | 上传、回读、SHA256 通过 | 实 |
+| `.md` | 7 | `text/markdown` | 10 | 文本编码与控制符 | B | 条件 | K6 | Markdown 文本 | 未返回 | 未返回 | K5 命中 | 上传、回读、SHA256 通过 | 实 |
+| `.markdown` | 7 | `text/markdown` | 10 | 文本编码与控制符 | B | 条件 | K6 | Markdown 文本 | 未返回 | 未返回 | K5 命中 | 上传、回读、SHA256 通过 | 实 |
+| `.png` | 9 | `image/png` | 30 | PNG 块与终止块 | B | 条件 | K6 | MCP 图片 | 未返回 | 未返回 | K5 命中 | 上传、回读、SHA256 通过 | 实 |
+| `.jpg` | 9 | `image/jpeg` | 30 | JPEG 帧与起止标记 | B | 条件 | K6 | MCP 图片 | 未返回 | 未返回 | K5 命中 | 上传、回读、SHA256 通过 | 实 |
+| `.jpeg` | 9 | `image/jpeg` | 30 | JPEG 帧与起止标记 | B | 条件 | K6 | MCP 图片 | 未返回 | 未返回 | K5 命中 | 上传、回读、SHA256 通过 | 实 |
+| `.webp` | 9 | `image/webp` | 30 | RIFF WEBP 图像块 | B | 条件 | K6 | MCP 图片 | 未返回 | 未返回 | K5 命中 | 上传、回读、SHA256 通过 | 实 |
+| `.txt` | 13 | `text/plain` | 10 | 文本编码与控制符 | B | 条件 | K6 | 文本 | 未返回 | 未返回 | K5 命中 | 上传、回读、SHA256 通过 | 实 |
+| `.xmind` | 14 | `application/x-xmind` | 10 | ZIP 内容与清单配对 | B | 条件 | K6 | 仅文件 | 未返回 | 未返回 | K5 命中 | 上传、回读、SHA256 通过 | 实 |
+| `.mp3` | 15 | `audio/mpeg` | 200 | MPEG Layer III 帧 | B | 条件 | K6 | 仅音频文件 | 未返回 | 未返回 | K5 命中 | 上传、回读、SHA256 通过 | 实 |
+| `.m4a` | 15 | `audio/x-m4a` | 200 | 音轨与 mdhd 时长 | B | 条件 | K6 | 仅音频文件 | 未返回 | 未返回 | K5 命中 | 上传、回读、SHA256 通过 | 实 |
+| `.wav` | 15 | `audio/wav` | 200 | RIFF WAVE 与采样参数 | B | 条件 | K6 | 仅音频文件 | 未返回 | 未返回 | K5 命中 | 上传、回读、SHA256 通过 | 实 |
+| `.aac` | 15 | `audio/aac` | 200 | ADTS 帧 | B | 条件 | K6 | 仅音频文件 | 未返回 | 未返回 | K5 命中 | 上传、回读、SHA256 通过 | 实 |
+| `.html` | 20 | `text/html` | 10 | 可解码文本及标签 | B | 条件 | K6 | 原始 HTML | 未返回 | 未返回 | K5 命中 | 上传、回读、SHA256 通过 | 实 |
+| `.epub` | 21 | `application/epub+zip` | 50 | ZIP 首项 mimetype 与容器 | B | 条件 | K6 | 仅文件 | 未返回 | 未返回 | K5 命中 | 上传、回读、SHA256 通过 | 实 |
 
 **格式差异**　Markdown 的其他声明包括 `text/x-markdown`、`application/md`、`application/markdown`。XMind 还可见 `application/vnd.xmind.workbook`，官方脚本也匹配 `application/zip`，但普通 ZIP 不在 22 项内。不能仅凭 MIME 认定 XMind。`.htm`、`.mhtml`、`.zip` 和任意改名的视频都不计入后缀表。网页链接返回 HTML 与作为文件上传的 `.html` 分开处理。
 
@@ -184,22 +202,22 @@
 
 | 类型或功能 | 产品、证据与分类 | 官方接口、输入 → 返回 | 权限及文件限制 | 当前项目与推荐使用方法 | 真实测试 | 最终 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 2 普通网页 | P2、P5，支持 B | K10 `urls` → `results`，或 K9 `web_info` → `media_id`，K6 → G | K+H。读取 R+M，保存 R+D | 用 `ima_import_urls`，有授权才读原始 HTML 或保存。无页面正文提纯保证 | 待测 | 合 |
-| 6 微信公众号文章 | P2、P5，支持 B | K10 或 K9，再 K6 → G | 同网页。`mp.weixin.qq.com/s/` 或 `/s?`，私有登录态不适用 | 逐项检查返回 ID 与类型。即使返回 HTML 也要区分正文、错误页及验证页 | 待测 | 合 |
-| 11 笔记 | P5，支持 A/B | K9 `note_info.content_id` → `media_id`。K6 → N4 | K 关联，R 作者读取，无文件后缀 | 按真实关联 ID 获取文本或 JSON。导出用 `ima_export_notes` | 待测 | 合 |
+| 2 普通网页 | P2、P5，支持 B | K10 `urls` → `results`，或 K9 `web_info` → `media_id`，K6 → G | K+H。读取 R+M，保存 R+D | 用 `ima_import_urls`，有授权才读原始 HTML 或保存。无页面正文提纯保证 | 通过 | 实 |
+| 6 微信公众号文章 | P2、P5，支持 B | K10 或 K9，再 K6 → G | 同网页。`mp.weixin.qq.com/s/` 或 `/s?`，私有登录态不适用 | 逐项检查返回 ID 与类型。即使返回 HTML 也要区分正文、错误页及验证页 | 导入通过，原文 302 | 实 |
+| 11 笔记 | P5，支持 A/B | K9 `note_info.content_id` → `media_id`。K6 → N4 | K 关联，R 作者读取，无文件后缀 | 按真实关联 ID 获取文本或 JSON。导出用 `ima_export_notes` | 通过 | 实 |
 | 12 AI 会话 | P3、P5，支持关联 B | K9 `session_info.content_id` → `media_id`。K6 详情 | K。无会话 ID 枚举或专用全文权限 | `ima_link_content` 仅关联已知会话，不能从空 ID 新建问答 | 待测 | 试 |
 | 16 视频解析 | P5，桌面端 E | K4/K5/K6 可查已有条目，未给公开添加方法 | R。视频文件、哔哩哔哩和 YouTube 视频链接不支持技能添加 | 保留类型，交给客户端添加，不转换或绕过 | 未调用 | 无 |
 | 17 对话、18 视频 | P7，社区枚举 D | K6 `media_id` → 实际 `media_type`，无已证实写参数 | R，文件表未列 | 仅提供兼容名称，未经证实不映射为 12 或 16 | 待样本 | 试 |
 | 19 播客 | P2、P3、P5，产品有播客 F | K6 可查已知媒体，脚本注释提到链接，未定义播客导入或生成契约 | R，不视为一般音频上传类型 | 展示实际返回类型。不能把普通网页导入当作生成播客 | 待样本 | 缺 |
 | 22 问答显示名 | P2，页面线索 F | K6 若给整数则保留，P5 无此写分支 | R，不按会话关联 | 当前走未知值处理。未确认同名的 12 与 22 等价 | 待样本 | 缺 |
 | 98 源代码 | P2、P5，显示名及注释 F | K6 可返回数值，未给写参数 | R，无文件类型契约 | 展示类型，勿把 Markdown 代码块当作源代码媒体写入 | 待样本 | 缺 |
-| 99 文件夹 | P2、P5，支持目录 A | K4/K5 → `folder_id/name` 或 `media_id/title` | R，目录不作为文件传输 | 用目录工具递归，不能据此创建目录 | 待测 | 合 |
+| 99 文件夹 | P2、P5，支持目录 A | K4/K5 → `folder_id/name` 或 `media_id/title` | R，目录不作为文件传输 | 目录创建见管理扩展 | 通过 | 实 |
 | 0 和其他整数，包括未列的 8、10 | P5，未知 F | K6 `media_id` → 整数类型，K4/K5 可有类型 | R，禁止未知类型上传 | 保留数值，不猜格式、正文或下载权 | 合成未知值，待测 | 合 |
 | 官方解析、摘要、时长和状态 | P2、P5，产品有部分对应能力 F | K6 的 `parsed_content, summary, duration, status` 均非保证字段 | R，结构需符合读取条件 | `ima_read_media` 选择 `parsed/summary`，缺字段报 `FIELD_UNAVAILABLE`。详情附加字段按实际值返回，不猜时长单位 | 仅合成 | 试 |
 
 ## 手机 AI 速记逐项验收
 
-所有行均为**缺少必要测试样本**，未取得手机端同一篇记录与真实 API、MCP 的逐项对照。P3、P4 证明产品有录音原文、纪要和 AI 速记。P2 还提及速览。P6 属于升级报道。取证用 R，读取笔记要求作者权限。K4、K5、K6 只针对已获准的库内副本。细节见[速记专项](ima-ai-recording.md)。
+所有行均为**缺少必要测试样本**，用户已暂停本轮录音测试。未取得手机端同一篇记录与真实 API、MCP 的逐项对照。P3、P4 证明产品有录音原文、纪要和 AI 速记。P2 还提及速览。P6 属于升级报道。取证用 R，读取笔记要求作者权限。K4、K5、K6 只针对已获准的库内副本。细节见[速记专项](ima-ai-recording.md)。
 
 | 功能、产品状态及分类 | 来源与接口 | 请求参数 → 待核对字段 | 项目实现及推荐核验 | 实际可读 | 内容完整性和限制 | 最终 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -217,23 +235,18 @@
 | 已关联知识库的速记，报道支持 C/F | P5、P6，K4/K5 → K6 → N4 | 库和目录 → `media_id` → 若为 11 再取 `note_id` | 入库前后对照同一笔记，独立检查目录证据与正文权限 | 未知 | 没有按笔记反查全部库的保证。普通成员可能看不到原文 | 缺 |
 | 超长会议与截断，通用分页 C/F | P5，N4 | 两种格式 → `total_chars, revision, next_offset, is_end` 为桥接结果 | 读完两路所有页，确认版本稳定，对照手机最后一段 | 未知 | 读到本地末页不代表上游无截断，整包超限与字段缺失分开 | 缺 |
 
-## 未注册的能力及范围
+## 其他能力及范围
 
 表内“—”表示在 P5 中没有可用于该操作的普通凭证 HTTP 方法、路径、请求参数或返回结构。社区名称仅用于比对，不代表已经获得调用许可。P7 的[扩展来源与授权分析](community-comparison.md)列有各报告的原始链接。项目没有通用任意端点调用工具。
 
 | 功能、产品状态 | 分类与证据 | 公开方法、输入 → 返回或待确认名称 | 权限与文件限制 | 当前项目和建议 | 真实测试 | 最终 |
 | --- | --- | --- | --- | --- | --- | --- |
-| 单独新建笔记本，产品有自建本 | E，P5 | —。N5 只有可选 `folder_name` | 无独立建本授权契约 | 先在客户端建本，N1 取 ID。名称参数不当作建本回执 | 未调用 | 无 |
 | 重命名、移动、删除或恢复笔记，产品细节待核 | F，P5、P7 | — | 无公开操作契约 | 未实现，使用客户端核实。错误枚举不构成授权 | 未调用 | 未 |
 | 修改已有正文、覆盖或指定位置插入 | D，P7 | —。社区 `update_note` | 未确认普通凭证适用，涉及覆盖 | 未接入，仅开放 N6 末尾追加 | 未调用 | 未 |
 | 任意笔记附件、无损富文本或 Markdown 导出 | F，P3、P5 | —。N4 不支持格式 1 | 未定义通用附件类型与导出结构 | 可写 Markdown 或图片，也可将文件单独入库。不能声称等价 | 未调用 | 未 |
 | 图片临时换链 | F，P5、P7 | `POST /openapi/mcp_cloud_agent/upload_temp_file` 的 `file_path` → `coskey`，再 `POST /openapi/mcp_cloud_agent/get_access_url` → `download_url` | 脚本分支依赖执行环境，普通本机授权未证实 | 未接入，不转交签名地址。图文使用公开 Data URL 路径 | 本账号未试 | 未 |
-| 建库、修改基本信息 | D，P2、P7 | —。`create_knowledge_base, update_knowledge_base_basic_info` | 普通管理权限未确认 | 未接入。客户端管理后用 K1、K2 复查 | 未调用 | 未 |
-| 建文件夹、多级目录、资料或文件夹改名、移动、置顶 | D，P2、P5、P7 | —。`create_folder, rename_knowledge, move_knowledge, set_knowledge_top` | 未确认权限及每种目标适用性 | 只读目录与已有置顶状态，写到已确认的现有目录。社区报告存在移动回执与实际位置不符 | 未调用 | 未 |
 | 复制、删除资料或删除库 | E/F，P2、P7 | — | 无公开管理契约，可能不可逆 | 未接入。不通过下载再上传冒充保留身份的复制 | 未调用 | 未 |
-| 标签列表、创建、附加、移除、重命名、删除 | D，P2、P7 | —。`tag_list, tag_add, tag_remove, tag_rename, tag_delete` | 未确认普通权限、创建与附加的语义 | 未接入。目录结构表不保证返回标签 | 未调用 | 未 |
-| 角色、权限、成员、加入及访问状态 | D/E，P2、P7 | —。`update_knowledge_base_permission, join_knowledge, update_knowledge_access_status` | 不具备完整成员、管理员、共享策略契约 | 仅使用 K2/K3 实际回显的权限线索。没有成员枚举或修改 | 未调用 | 未 |
-| 广场搜索、公开库发现 | D，P1–P3、P7 | —。`search_knowledge_base_in_square` | 社区结果不证明普通凭证获准 | K1 只搜可见范围。公开广场由客户端使用 | 未调用 | 未 |
+| 角色、权限、成员、加入及访问状态 | D/E，P2、P7 | —。`update_knowledge_base_permission, join_knowledge, update_knowledge_access_status` | 不具备完整成员、管理员、共享策略契约 | 可按 K1 返回的 role_type 判断角色，未接入成员枚举或权限修改 | 未调用 | 未 |
 | 入库收藏以外的收藏夹、快捷访问、订阅 | F，P1、P2 | — | 未确认独立状态接口 | 可以关联资料，不能管理独立收藏和订阅状态 | 未调用 | 未 |
 | 微信会话文件、腾讯文档、插件直接导入 | E，P2、P3 | — | 不继承客户端登录态、Cookie 或其他产品授权 | 用户已导出的文件按原格式处理，公开页面可走 K10 | 未调用 | 无 |
 | 沙箱导出 | D，P7 | —。`export_media_for_ima_sandbox` | 第三方普通凭证报告 220030，不是本账号结论 | 未接入，使用 K6 的公开原件授权 | 本账号未试 | 未 |
@@ -250,5 +263,5 @@
 
 - **基线**来自[原始工程审计](../audit/current-project-audit.md)，154 项已通过。专项核查结果与基线有重叠，不可相加。最终全量验证见[验收报告](../acceptance.md)。
 - **合成回归**使用 Node 24.15.0，在内存加载当前 TypeScript，禁用真实抓取且不写构建目录。`read`、`http`、`write`、`redaction`、`structure`、`retrieval` 六组合计 160 项通过。另以 [preflight.test.mjs](../../test/preflight.test.mjs) 的 22 组合成容器验证服务调用，文件层使用内存句柄，OpenAPI、COS 与 GET 使用合成传输。逐项检查类型、上传字节、挂库回读、下载 SHA-256 及重复跳过。另检查图文顺序、网页和公众号分流、会话关联、导出、目录批处理及诊断。该检查不证明实际文件系统隔离、真实文档有效性、真实网络、服务器解析或客户端渲染。
-- **真实账号**仅引用项目方本轮提供的脱敏结果。U 返回 1.1.11，N1、K1、K3 的 SDK 调用通过。N3 响应出现空 `folder_id` 及 `highlightInfo.format_content`。当前代码在目录 ID 与名称同时为空时按未归类处理，另保留高亮。真实账号通过 MCP 调用 `search_note` 标题搜索和正文搜索均已通过，测试标记未精确命中。此项只确认两种调用可执行，不计作 `get_doc_content` 正文读取或手机速记实测。未据此推断索引状态或检索质量。
+- **真实账号**第二轮已完成全格式云端和组织管理实测。各项条件以[验收报告](../acceptance.md)为准，第一轮基础定位结果保留在 Git 历史中。
 - **更新判据**按工具、后缀、样本与动作分别补证。写入结果不明时只做回读核对，不以 HTTP 200、批次总状态、查到标题、检查版本成功或单个文件成功替代整项验收。每次只记脱敏字段名、计数、错误分类和对照结论。

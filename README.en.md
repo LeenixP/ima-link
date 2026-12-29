@@ -10,22 +10,13 @@
 
 > Find my last RK3576 customer visit. If several notes match, let me choose. Read the full note and cite its ID for each open question.
 
-Your MCP client starts ima-link locally over stdio. The server calls Tencent ima directly and needs no database or public endpoint. The default exposes 21 read-only tools. The full configuration exposes 34 tools, including 22 read-only operations and 12 writes.
+Your MCP client starts ima-link locally over stdio. The server calls Tencent ima directly and needs no database or public endpoint. The default exposes 21 read-only tools. The full configuration exposes 43 tools, including 24 read-only operations and 19 writes.
 
-**This branch contains the unpublished 0.2.0-dev.0 build.** To use it today, run the following commands and point your client to the absolute path of `dist/cli.js` using Node. The last command makes an authenticated request.
-
-```sh
-npm ci --ignore-scripts --no-audit --no-fund
-npm run build
-node dist/cli.js doctor
-node dist/cli.js doctor --online
-```
-
-This build adds structured notes, cross-library retrieval, inline images and controlled file transfers. Basic account reads have been checked. The 22 file extensions were exercised locally with synthetic transport. Phone recordings require comparison with the original transcript and minutes on the device. See [validation scope](https://github.com/LeenixP/ima-link/blob/main/docs/acceptance.md).
+**Version 0.2.0** adds structured notes, cross-library retrieval, inline images and controlled file transfers. All 22 file extensions passed real uploads and byte-for-byte downloads in an isolated personal library. Article imports worked, while WeChat returned redirects for direct content access. Access to complete mobile transcripts and native meeting minutes remains unverified. See [validation scope](https://github.com/LeenixP/ima-link/blob/main/docs/acceptance.md).
 
 ## Installation
 
-Requires **Node.js 22.14.0+** and npm. Use `ima-link@latest` after the stable release is available. To test a published prerelease, use `@next`, or [run from source](https://github.com/LeenixP/ima-link/blob/main/docs/clients.md#从本地构建启动).
+Requires **Node.js 22.14.0+** and npm. Use `ima-link@latest` for the stable release. To test a published prerelease, use `@next`, or [run from source](https://github.com/LeenixP/ima-link/blob/main/docs/clients.md#从本地构建启动).
 
 **Run with npx** without installing globally.
 
@@ -40,7 +31,7 @@ npm install ima-link@latest
 npm exec --offline -- ima-link doctor
 ```
 
-The `doctor` command checks the local environment without contacting ima. `npx` may use the network to resolve `latest`. Restart the client or reconnect the server to pick up updates.
+The `doctor` command checks the local environment without contacting ima. Run `npx -y ima-link@latest doctor --online` to check account access. `npx` may use the network to resolve `latest`. Restart the client or reconnect the server to pick up updates.
 
 ## Client setup
 
@@ -103,6 +94,8 @@ Restart the client and open `/mcp`. Discovery works without credentials. Once cr
 For file access set `IMA_UPLOAD_ROOT` and/or `IMA_DOWNLOAD_ROOT` to dedicated absolute directories in write mode. Enable public HTTPS imports with `IMA_ALLOW_REMOTE=true`. Original reads require `IMA_ALLOW_MEDIA_READ=true` or a writable download directory. Restrict registration further with comma-separated `IMA_TOOLS`. See [file operations](https://github.com/LeenixP/ima-link/blob/main/docs/media.md).
 
 > Locate today's visit in the test notebook. Inspect both plaintext and structured blocks. Cite the note ID and identify missing sections before analyzing the transcript.
+
+Eleven experimental API routes were verified separately from the 16 documented business endpoints. Enable them with `IMA_ENABLE_MANAGEMENT=true`. Creating a personal library also requires `IMA_ALLOW_CREATE_BASE=true` and write mode. The server never permanently adds a new library to the write allowlist. Use `IMA_PRIVATE_BASE_ONLY=true` for additional ownership checks. See [management](https://github.com/LeenixP/ima-link/blob/main/docs/management.md).
 
 ## Project and support
 

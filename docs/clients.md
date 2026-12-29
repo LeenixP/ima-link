@@ -24,7 +24,7 @@ ima-link 由客户端通过 stdio 启动。每个客户端只注册一次。需�
 
 ## 通过 npm 启动
 
-稳定版发布后，使用 `ima-link@latest` 追踪最新稳定版。初次使用前可查询版本和来源，仓库不匹配时不要运行。
+使用 `ima-link@latest` 追踪最新稳定版。初次使用前可查询版本和来源，仓库不匹配时不要运行。
 
 ```sh
 npm view ima-link@latest version repository.url --registry=https://registry.npmjs.org/
@@ -166,7 +166,7 @@ Claude Code 显示 `Pending approval` 时需先批准项目配置。Codex 的 `g
 
 1. 在目标客户端的启动环境中设置 `IMA_READ_ONLY=false`。只有小写字符串 `false` 生效。
 2. 如需关联知识库，另设 `IMA_ALLOWED_BASE_IDS` 为目标库 ID，多个值用英文逗号分隔。留空时仍可新建和追加，无法挂库。通过 `ima_list_addable_bases` 查看上游权限，再确认哪些库可共享。
-3. 确认客户端转发策略变量，重启后用 `ima_get_capabilities` 核对。仅开启写入时 28 个工具，额外配置上传、下载目录并允许远程访问后共 34 个。
+3. 确认客户端转发策略变量，重启后用 `ima_get_capabilities` 核对。仅开启写入时 28 个工具，额外配置上传、下载目录并允许远程访问后共 34 个。另启用管理和建库权限后共 43 个。
 
 **Claude Code** 用户级命令继承启动环境。使用项目配置时，在已有 `env` 中替换只读开关并增加白名单引用，保留凭证引用。
 
@@ -187,9 +187,11 @@ env_vars = ["IMA_OPENAPI_CLIENTID", "IMA_OPENAPI_APIKEY", "IMA_READ_ONLY", "IMA_
 
 更多权限和 Windows、Linux 目录示例见[文件与图文指南](media.md)。通过 `IMA_TOOLS` 传入允许注册的工具名列表只会缩小可见范围。例如只转发 `ima_list_notebooks,ima_list_notes`，只开放两个入口。工具筛选不限制组合工具内部调用的读取端点。
 
+管理扩展需单独转发 `IMA_ENABLE_MANAGEMENT`，新建个人库还需转发 `IMA_ALLOW_CREATE_BASE`。建议同时开启 `IMA_PRIVATE_BASE_ONLY=true`，挂库时复核单人自建个人库。详见[管理指南](management.md)。
+
 ## 撤销权限
 
-**恢复只读**时清除两项写入策略变量，清除目录、远程访问与原件读取变量，恢复只读模板，重启并确认默认 21 个工具。仅清空白名单不会关闭新建或追加。
+**恢复只读**时清除两项写入策略变量，清除管理、建库、目录、远程访问与原件读取变量，恢复只读模板，重启并确认默认 21 个工具。仅清空白名单不会关闭新建或追加。
 
 **移除服务**时只执行匹配当前注册方式的一行，也可以直接删除相应的配置条目。
 
@@ -205,4 +207,4 @@ codex mcp remove ima_link
 
 参考 [Claude Code MCP](https://code.claude.com/docs/en/mcp)、[Codex MCP](https://developers.openai.com/codex/mcp/)、[Codex App Server](https://developers.openai.com/codex/app-server/)。
 
-本轮在 Windows 隔离配置中使用 Claude Code 2.1.317 和 Codex CLI 0.178.0，分别验证默认 21、完整 34 和限定 2 个工具的发现。均观察到 2026-07-28 协议的发现请求和工具清单，未让客户端模型调用私人资料。真实账号的只读查询另由 SDK 子进程执行，见[验证报告](acceptance.md)。
+第一轮 Windows 隔离验收覆盖 21 个默认、34 个非管理工具和限定 2 个入口。第二轮使用 Codex CLI 0.178.0 的 App Server 和 Claude Code 2.1.317 的 MCP 工具钩子，在合成上游下执行了各 13 项直接调用，包括搜索、正文、图文、文件与拒绝场景。真实腾讯业务通过独立的 MCP SDK 客户端执行。未验证自然语言模型自行选工具的行为。

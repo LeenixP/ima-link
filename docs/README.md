@@ -16,6 +16,8 @@
 
 ## 文件、速记和验收
 
+- [实验性管理指南](management.md) · [扩展接口证据](research/management-sources.md) · [真实云端格式验收](cloud-formats.md) · [Node 26 排查](research/node26.md)
+
 - [媒体与图文操作](media.md) · [手机速记对照](research/ima-ai-recording.md)
 - [真实测试指南](live.md) · [业务验收报告](acceptance.md) · [升级进度](upgrade-progress.md)
 - [原版审计](audit/current-project-audit.md) · [官方产品](research/ima-product-capabilities.md) · [接口清单](research/ima-openapi-inventory.md)
