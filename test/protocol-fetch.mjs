@@ -1,12 +1,15 @@
 // 仅通过子进程的 --import 加载。记录每次尝试，任何路径都不会落到真实网络。
 import { appendFileSync } from "node:fs";
+import { pages } from "./note-pages.mjs";
 
 const record = (event) => appendFileSync(process.env.SMOKE_TRACE, `${event}\n`);
 const note = "https://ima.qq.com/openapi/note/v1/";
 let created;
 
 globalThis.fetch = async (url, init) => {
-  const endpoint = ["list_notebook", "get_doc_content", "import_doc"].find(name => url === note + name);
+  const endpoint = url === "https://ima.qq.com/openapi/wiki/v1/get_media_info"
+    ? "get_media_info"
+    : ["list_notebook", "get_doc_content", "import_doc"].find(name => url === note + name);
   record(endpoint ?? "unexpected");
   const headers = new Headers(init.headers);
   if (!endpoint || init.method !== "POST" ||
@@ -16,6 +19,9 @@ globalThis.fetch = async (url, init) => {
   }
 
   const body = JSON.parse(init.body);
+  if (endpoint === "get_media_info" && body.media_id.startsWith("media-")) {
+    return Response.json({code:0,data:{media_type:11,notebook_ext_info:{notebook_id:body.media_id.slice(6)}}});
+  }
   if (endpoint === "import_doc" && body.content_format === 1 && body.content === "测试") {
     created = body.content;
     return Response.json({ code: 0, data: { note_id: "created" } });
@@ -27,6 +33,9 @@ globalThis.fetch = async (url, init) => {
     } });
   }
   if (endpoint === "get_doc_content" && body.target_content_format === 0) {
+    if(Object.hasOwn(pages, body.note_id)) {
+      return Response.json({code:0,data:{content:pages[body.note_id].source}});
+    }
     if (body.note_id === "created" && created) {
       return Response.json({ code: 0, data: { content: created } });
     }

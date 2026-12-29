@@ -8,6 +8,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { checkPages, pages } from "../test/note-pages.mjs";
 
 const legacy = "2025-11-25";
 const modern = "2026-07-28";
@@ -122,14 +123,35 @@ async function waitFor(events, event) {
   }
 }
 
+function sdkClient(version) {
+  return new Client(clientInfo, {
+    supportedProtocolVersions: [version],
+    versionNegotiation: { mode: version === legacy ? "legacy" : { pin: version } },
+  });
+}
+
+async function notePages(bin, version) {
+  await isolated(bin, credentials, async (params) => {
+    const client = sdkClient(version);
+    try {
+      await client.connect(new StdioClientTransport(params), { timeout: 10000 });
+      assert.equal(client.getNegotiatedProtocolVersion(), version);
+      const call = (tool, args) =>
+        client.callTool({ name: "ima_" + tool, arguments: args }, { timeout: 10000 });
+      for (const tool of ["get_note", "read_knowledge_note"]) {
+        for (const id of Object.keys(pages)) await checkPages(call, tool, id);
+      }
+    } finally {
+      await client.close();
+    }
+  });
+}
+
 async function sdk(bin, version, writable) {
   const config = writable ? { ...credentials, IMA_READ_ONLY: "false", IMA_ALLOWED_BASE_IDS: "allowed" } : {};
   await isolated(bin, config, async (params, events) => {
     const transport = new StdioClientTransport(params);
-    const client = new Client(clientInfo, {
-      supportedProtocolVersions: [version],
-      versionNegotiation: { mode: version === legacy ? "legacy" : { pin: version } },
-    });
+    const client = sdkClient(version);
     let stderr = "";
     transport.stderr.setEncoding("utf8").on("data", (chunk) => {
       stderr += chunk;
@@ -325,6 +347,7 @@ export function* protocolChecks(bin) {
   yield ["现代协议每次校验版本，错误版本零写入", () => independent(bin, modern, true)];
   assert.ok(bin && isAbsolute(bin), "用法 node scripts/smoke.mjs <dist/cli.js 绝对路径>");
   for (const version of [legacy, modern]) {
+    yield [`${version} SDK 两种笔记工具的长文 JSON 与连续分页`, () => notePages(bin, version)];
     yield [`${version} SDK 无凭证发现和配置错误`, () => sdk(bin, version, false)];
     yield [`${version} 独立客户端只读、拒写、错误恢复、取消及关闭`, () => independent(bin, version)];
     yield [`${version} SDK 白名单、取消恢复、单次新建及回读`, () => sdk(bin, version, true)];

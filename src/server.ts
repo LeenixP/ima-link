@@ -33,11 +33,17 @@ export function service(cfg: Config, transport: Transport = {}) {
     const json = JSON.stringify(result, (key, value: unknown) =>
       typeof value === "string" && key !== "content" ? redact(value, cfg) : value,
     );
-    const text = Array.from(json).slice(0, 1000).join("");
+    // Note pages are bounded before serialization. Do not cut through JSON
+    // strings or lose continuation fields when the client only reads text.
+    const notePage = name === "ima_get_note" || name === "ima_read_knowledge_note";
+    const text =
+      notePage || json.length <= 32_000
+        ? json
+        : JSON.stringify({ truncated: true, message: "结果较大，请查看 structuredContent 或缩小查询范围。" });
     return {
       isError,
       structuredContent: JSON.parse(json) as Fields,
-      content: [{ type: "text" as const, text: text === json ? text : text + "…（详见结构化结果）" }],
+      content: [{ type: "text" as const, text }],
     };
   };
 }

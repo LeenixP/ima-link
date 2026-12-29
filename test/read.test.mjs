@@ -1,6 +1,30 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { contract, end, note, ok, setup } from "./fixture.mjs";
+import { checkPages, pages } from "./note-pages.mjs";
+
+for (const tool of ["get_note", "read_knowledge_note"]) {
+  for (const id of Object.keys(pages)) {
+    test(`${tool} 的两种结果逐页完整一致 · ${id}`, async () => {
+      const { call } = setup(({ endpoint, body }) =>
+        endpoint === "get_media_info"
+          ? ok({ media_type: 11, notebook_ext_info: { notebook_id: body.media_id.slice(6) } })
+          : ok({ content: pages[body.note_id].source }),
+      );
+      await checkPages(call, tool, id);
+    });
+  }
+}
+
+test("大列表保留完整结构化结果，文本提示为有界的合法 JSON", async () => {
+  const summary = "示例".repeat(50000);
+  const { call } = setup(() => ok({ ...end, note_book_list: [{ note_id: note, title: "资料", summary }] }));
+  const result = await call("list_notes");
+  assert.equal(result.structuredContent.note_book_list[0].summary, summary);
+  const text = result.content[0].text;
+  assert(text.length <= 1000);
+  assert.equal(JSON.parse(text).truncated, true);
+});
 
 const cursor = "99887766554433221100998877";
 const book = { folder_id: "book", name: "客户拜访" };
