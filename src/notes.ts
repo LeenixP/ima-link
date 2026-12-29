@@ -35,7 +35,9 @@ function notebook(item: Fields) {
   const name = string(item.name);
   const dates = times(item);
   const note_number = count(item.note_number);
-  const folder_type = typeof item.folder_type === "number" ? item.folder_type : undefined;
+  const folder_type = count(item.folder_type);
+  if (item.folder_type !== undefined && folder_type === undefined)
+    throw new Failure("INVALID_RESPONSE", "笔记本类型无效。");
   // Observed top-level user folders (type 0) can have an empty parent ID.
   // Keep strict ID validation for incomplete records and all other ID fields.
   const emptyRootParent =
@@ -44,7 +46,7 @@ function notebook(item: Fields) {
     dates.create_time !== undefined &&
     dates.modify_time !== undefined &&
     note_number !== undefined &&
-    folder_type === 0;
+    item.folder_type === 0;
   return {
     folder_id,
     name,

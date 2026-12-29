@@ -2,7 +2,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Config } from "./config.js";
 
 export const skillVersion = "1.1.11";
+export const extensionReads = { tag_list: "wiki", search_knowledge_base_in_square: "wiki" } as const;
 const reads = {
+  ...extensionReads,
   check_skill_update: "version",
   check_repeated_names: "wiki",
   list_notebook: "note",
@@ -16,7 +18,19 @@ const reads = {
   search_knowledge: "wiki",
   get_media_info: "wiki",
 } as const;
+export const extensionWrites = {
+  add_notebook: "note",
+  create_knowledge_base: "wiki",
+  create_folder: "wiki",
+  tag_add: "wiki",
+  tag_remove: "wiki",
+  tag_rename: "wiki",
+  rename_knowledge: "wiki",
+  move_knowledge: "wiki",
+  update_knowledge_base_basic_info: "wiki",
+} as const;
 const writes = {
+  ...extensionWrites,
   import_doc: "note",
   append_doc: "note",
   add_knowledge: "wiki",
@@ -178,6 +192,40 @@ export class Api {
     if (!Object.hasOwn(endpoints, endpoint)) invalid();
     const write = Object.hasOwn(writes, endpoint);
     if (write && !this.cfg.writable) throw new Failure("READ_ONLY", "当前处于只读模式。");
+    if (Object.hasOwn(extensionReads, endpoint) && !this.cfg.managementEnabled)
+      throw new Failure("MANAGEMENT_DISABLED", "未开启扩展接口。");
+    if (Object.hasOwn(extensionWrites, endpoint)) {
+      if (!this.cfg.manage || (endpoint === "create_knowledge_base" && !this.cfg.createBase))
+        throw new Failure("MANAGEMENT_DISABLED", "未授权此管理操作。");
+      if (endpoint === "create_knowledge_base" && body.type !== "KBT_MINE_KB")
+        throw new Failure("PRIVATE_ONLY", "只允许创建个人知识库。");
+      if (
+        endpoint === "move_knowledge" &&
+        (typeof body.src_knowledge_base_id !== "string" ||
+          body.src_knowledge_base_id !== body.dst_knowledge_base_id ||
+          !this.cfg.allowed.has(body.src_knowledge_base_id))
+      )
+        throw new Failure("BASE_NOT_ALLOWED", "仅支持白名单内同库移动。");
+      if (
+        endpoint === "update_knowledge_base_basic_info" &&
+        (typeof body.id !== "string" ||
+          !this.cfg.allowed.has(body.id) ||
+          !Array.isArray(body.update_fields) ||
+          body.update_fields.length !== 1 ||
+          body.update_fields[0] !== 3)
+      )
+        throw new Failure("BASE_NOT_ALLOWED", "仅可更新已授权目标的简介。");
+      if (
+        ![
+          "update_knowledge_base_basic_info",
+          "move_knowledge",
+          "create_knowledge_base",
+          "add_notebook",
+        ].includes(endpoint) &&
+        (typeof body.knowledge_base_id !== "string" || !this.cfg.allowed.has(body.knowledge_base_id))
+      )
+        throw new Failure("BASE_NOT_ALLOWED", "目标库没有列入允许范围。");
+    }
     if (!this.cfg.configured)
       throw new Failure(
         "NOT_CONFIGURED",

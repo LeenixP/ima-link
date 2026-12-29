@@ -1,6 +1,7 @@
 import { type Api, type Fields, Failure } from "./http.js";
 import { findPage } from "./fields.js";
 import { addable, bases, directory, media } from "./knowledge.js";
+import { verifyPrivate } from "./manage.js";
 const verified = { status: "verified" };
 function partial(reason: string) {
   return { status: "partial_success", reason };
@@ -46,6 +47,7 @@ export async function checkDestination(api: Api, target: Target) {
   const { knowledge_base_id } = target;
   const denied = () => new Failure("BASE_NOT_ALLOWED", "未确认目标库的挂库权限或目录归属。", { ...target });
   if (!api.cfg.allowed.has(knowledge_base_id)) throw denied();
+  if (api.cfg.privateOnly) await verifyPrivate(api, knowledge_base_id);
   const allowed = await findPage(
     (cursor) => addable(api, { cursor, limit: 50 }),
     (page) => page.addable_knowledge_base_list.some((b) => b.id === knowledge_base_id),

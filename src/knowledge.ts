@@ -39,14 +39,37 @@ function alias(a: unknown, b: unknown) {
   return string(values[0]);
 }
 function base(item: Fields) {
+  const id = identifier(alias(item.id, item.kb_id));
+  checkEcho(item.knowledge_base_id, id);
+  for (const key of ["is_public", "is_shared", "is_personal"]) {
+    if (item[key] !== undefined && typeof item[key] !== "boolean") invalid();
+  }
+  for (const key of ["base_type", "role_type", "type", "member_count"]) {
+    const v = item[key];
+    if (v !== undefined && typeof v !== "string" && typeof v !== "number") invalid();
+  }
   return {
-    id: identifier(alias(item.id, item.kb_id)),
+    id,
     name: alias(item.name, item.kb_name),
     cover_url:
       typeof item.cover_url === "string" && /^https:\/\/[^\s?#@]+$/i.test(item.cover_url)
         ? item.cover_url
         : undefined,
-    ...metadata(item, ["is_personal", "is_shared", "role", "permission", "create_time", "modify_time"]),
+    ...metadata(item, [
+      "is_personal",
+      "is_shared",
+      "is_public",
+      "role",
+      "permission",
+      "create_time",
+      "modify_time",
+      "role_type",
+      "base_type",
+      "type",
+      "member_count",
+      "content_count",
+      "description",
+    ]),
     recommended_questions: Array.isArray(item.recommended_questions)
       ? item.recommended_questions.map(string)
       : undefined,
@@ -75,7 +98,17 @@ export async function addable(api: Api, input: { cursor: string; limit: number }
   };
 }
 
-function entry(item: Fields) {
+function checkBase(item: Fields, expected: string) {
+  checkEcho(item.knowledge_base_id, expected);
+  checkEcho(item.kb_id, expected);
+}
+function entry(item: Fields, expected: string, strictTags = false) {
+  checkBase(item, expected);
+  const tags =
+    Array.isArray(item.tags) && item.tags.every((t) => typeof t === "string")
+      ? (item.tags as string[])
+      : undefined;
+  if (strictTags && item.tags !== undefined && !tags) invalid();
   const type = item.media_type;
   if (type !== undefined && (typeof type !== "number" || !Number.isInteger(type))) invalid();
   const parent_folder_id = optionalId(item.parent_folder_id);
@@ -84,6 +117,8 @@ function entry(item: Fields) {
     parent_folder_id,
     highlight_content,
     media_type: type,
+    tags,
+    knowledge_base_id: optionalId(item.knowledge_base_id ?? item.kb_id),
     ...metadata(item, [
       "file_number",
       "folder_number",
@@ -111,18 +146,28 @@ function entry(item: Fields) {
 
 export async function directory(
   api: Api,
-  input: { knowledge_base_id: string; folder_id?: string; cursor: string; limit: number },
+  input: { knowledge_base_id: string; folder_id?: string; cursor: string; limit: number; tags?: string[] },
 ) {
+  if (input.tags && !api.cfg.managementEnabled) throw new Failure("MANAGEMENT_DISABLED", "未开启标签扩展。");
   const data = await api.post("get_knowledge_list", input);
-  checkEcho(data.knowledge_base_id, input.knowledge_base_id);
+  checkBase(data, input.knowledge_base_id);
   return {
     ...page(data, input.cursor),
-    knowledge_list: records(data.knowledge_list).map(entry),
+    knowledge_list: records(data.knowledge_list).map((item) =>
+      entry(item, input.knowledge_base_id, !!input.tags),
+    ),
     current_path:
       data.current_path === undefined
         ? undefined
-        : records(data.current_path).map((item) => {
-            const folder = entry(item);
+        : records(data.current_path).map((item, index) => {
+            // The live breadcrumb encodes the root's absent parent as "".
+            // Never extend this exception to children or directory entries.
+            const root =
+              index === 0 && item.folder_id === input.knowledge_base_id && item.parent_folder_id === "";
+            const folder = entry(
+              root ? { ...item, parent_folder_id: undefined } : item,
+              input.knowledge_base_id,
+            );
             if (folder.kind !== "folder") invalid();
             return folder;
           }),
@@ -132,13 +177,15 @@ export async function directory(
 export function mediaInfo(data: Fields, media_id: string) {
   const type = data.media_type;
   checkEcho(data.media_id, media_id);
+  if (data.kb_id !== undefined && data.knowledge_base_id !== undefined)
+    checkEcho(data.kb_id, identifier(data.knowledge_base_id));
   if (typeof type !== "number" || !Number.isInteger(type)) invalid();
   const note_id = type === 11 ? identifier(record(data.notebook_ext_info).notebook_id) : undefined;
   return {
     media_id,
     media_type: type,
     note_id,
-    knowledge_base_id: optionalId(data.knowledge_base_id),
+    knowledge_base_id: optionalId(data.knowledge_base_id ?? data.kb_id),
     parent_folder_id: optionalId(data.parent_folder_id),
     type_name: typeName(type),
     ...metadata(data, [
@@ -163,12 +210,21 @@ export const knowledge = {
     "搜索可见知识库，省略关键词列出可见库。可见不代表可添加。",
     z.strictObject({
       query: z.string().trim().max(512).default("").describe("库名关键词，默认空串"),
+      knowledge_base_id: baseId.optional().describe("管理扩展可按库 ID 查角色，需留空 query"),
       cursor,
       limit: limit(20),
     }),
     async (api, input) => {
+      if (input.knowledge_base_id && (!api.cfg.managementEnabled || input.query))
+        throw new Failure(
+          input.query ? "INVALID_INPUT" : "MANAGEMENT_DISABLED",
+          "按 ID 查角色需要启用管理扩展并留空检索词。",
+        );
       const data = await api.post("search_knowledge_base", input);
-      return { ...page(data, input.cursor), info_list: records(data.info_list).map(base) };
+      const info_list = records(data.info_list).map(base);
+      if (input.knowledge_base_id && info_list.some((row) => row.id !== input.knowledge_base_id))
+        throw new Failure("IDENTITY_CONFLICT", "返回了非目标知识库。");
+      return { ...page(data, input.cursor), info_list };
     },
   ),
   ima_get_knowledge_bases: tool(
@@ -196,6 +252,12 @@ export const knowledge = {
     z.strictObject({
       knowledge_base_id: baseId,
       folder_id: folderId.optional(),
+      tags: z
+        .array(z.string().trim().min(1).max(50))
+        .min(1)
+        .max(10)
+        .optional()
+        .describe("可选标签名列表，需启用管理扩展"),
       cursor,
       limit: limit(50),
     }),
@@ -210,12 +272,16 @@ export const knowledge = {
     }),
     async (api, input) => {
       const data = await api.post("search_knowledge", input);
+      checkBase(data, input.knowledge_base_id);
       // Some search responses contain hits but no evidence of page boundaries.
       const pagination =
         !Object.hasOwn(data, "is_end") && !Object.hasOwn(data, "next_cursor")
           ? { pagination: "not_provided" }
           : page(data, input.cursor);
-      return { ...pagination, info_list: records(data.info_list).map(entry) };
+      return {
+        ...pagination,
+        info_list: records(data.info_list).map((item) => entry(item, input.knowledge_base_id)),
+      };
     },
   ),
   ima_get_media_info: tool(
