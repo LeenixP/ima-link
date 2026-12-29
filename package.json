@@ -1,6 +1,6 @@
 {
   "name": "ima-link",
-  "version": "0.1.0-rc.1",
+  "version": "0.1.0",
   "description": "Local MCP server for Tencent ima notes and knowledge bases in Claude Code and Codex. Read-only by default.",
   "keywords": [
     "ima",
@@ -18,7 +18,7 @@
     "url": "https://github.com/LeenixP/ima-link/issues"
   },
   "type": "module",
-  "license": "UNLICENSED",
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "https://github.com/LeenixP/ima-link.git"

@@ -16,7 +16,7 @@
 
 当前工作流通过 npm Trusted Publishing 交换短期 OIDC 身份。无需创建 `NPM_TOKEN` 或 `NODE_AUTH_TOKEN`。GitHub Environment 名称为 `npm`，只给发布作业授予 `id-token: write`。首次手动发布使用维护者本机的 npm 登录和双重验证。
 
-本项目的 [发布检查](../scripts/release-policy.mjs) 会拒绝许可仍为 `UNLICENSED` 的正式发布。该字段本身不能阻止直接运行 npm 发布命令。选定许可时同步更新声明、许可文件与锁文件。
+项目采用 [MIT 许可证](../LICENSE)。[发布检查](../scripts/release-policy.mjs) 会拒绝许可仍为 `UNLICENSED` 的正式发布。该字段本身不能阻止直接运行 npm 发布命令。选定许可时同步更新声明、许可文件与锁文件。
 
 以下示例使用 Bash、Node 24 LTS 自带的 npm、Git 和 GitHub CLI。在干净的仓库根目录执行。构建时不要注入 ima 或发布凭证。
 
@@ -76,9 +76,9 @@ npm ci --ignore-scripts --no-audit --no-fund
 node scripts/verify-artifact.mjs "$CANDIDATE"
 ```
 
-第一条检查应输出 `ima-link-0.1.0-rc.1.tgz next sha512-…`。记录完整的 `sha512-…`，复验应通过离线 dry-run 和安装冒烟。制品过期或不一致时，重新验收同一受审提交、下载新制品并核对摘要。切勿以本地重打包替换。
+第一条检查应输出 `ima-link-0.1.0.tgz latest sha512-…`。记录完整的 `sha512-…`，复验应通过离线 dry-run 和安装冒烟。制品过期或不一致时，重新验收同一受审提交、下载新制品并核对摘要。切勿以本地重打包替换。
 
-### 3. 仅在尚无包时手动首发到 next
+### 3. 仅在尚无包时手动首发稳定版到 latest
 
 **下段中的 publish 会真实公开候选包。** 仅当第 1 步仍返回 404、决定首发且第 2 步通过时执行。维护者先在 npm 账号启用双重验证，在专用临时环境使用浏览器登录，核对 `whoami`。不要将验证码、口令或令牌写入命令、仓库或日志。
 
@@ -86,11 +86,11 @@ node scripts/verify-artifact.mjs "$CANDIDATE"
 npm login --registry="$REGISTRY"
 npm whoami --registry="$REGISTRY"
 node scripts/release.mjs candidate "$CANDIDATE" "$DIGEST"
-npm publish "$CANDIDATE/ima-link-0.1.0-rc.1.tgz" --ignore-scripts --access=public --tag=next --registry="$REGISTRY" --fetch-retries=0
-npm view ima-link@0.1.0-rc.1 version dist.integrity dist-tags --registry="$REGISTRY" --json
+npm publish "$CANDIDATE/ima-link-0.1.0.tgz" --ignore-scripts --access=public --tag=latest --registry="$REGISTRY" --fetch-retries=0
+npm view ima-link@0.1.0 version dist.integrity dist-tags --registry="$REGISTRY" --json
 ```
 
-按交互提示完成双重验证。预期 `next` 指向 `0.1.0-rc.1`，且 `dist.integrity` 等于上一步记录的 SHA512。若此时尚无 `latest`，仅供预发布测试的客户端应使用 `ima-link@next`。手动首发没有 GitHub OIDC 来源证明。若命令超时，先做下文的只读核对。首次手动上传后不要再给该版本推发布标签。
+按交互提示完成双重验证。预期 `latest` 指向 `0.1.0`，且 `dist.integrity` 等于上一步记录的 SHA512。手动首发没有 GitHub OIDC 来源证明。若命令超时，先做下文的只读核对。首次手动上传后不要再给该版本推发布标签。
 
 ### 4. 保护标签并绑定 Trusted Publishing
 
@@ -111,10 +111,10 @@ npm view ima-link@0.1.0-rc.1 version dist.integrity dist-tags --registry="$REGIS
 
 ## 日常发版
 
-以下以新稳定版 `0.1.0` 为例。在准备发版的工作分支更新版本和锁文件，编辑 `CHANGELOG.md` 并检查差异。客户端示例统一跟随 `ima-link@latest`，无需逐版替换。制品验收和发布后复验仍使用本次的确切版本。
+以下以新稳定版 `0.1.1` 为例。在准备发版的工作分支更新版本和锁文件，编辑 `CHANGELOG.md` 并检查差异。客户端示例统一跟随 `ima-link@latest`，无需逐版替换。制品验收和发布后复验仍使用本次的确切版本。
 
 ```bash
-npm version 0.1.0 --no-git-tag-version --ignore-scripts
+npm version 0.1.1 --no-git-tag-version --ignore-scripts
 npm run verify
 git diff -- package.json package-lock.json CHANGELOG.md
 ```
@@ -127,10 +127,10 @@ git fetch origin main --tags
 SHA=$(git rev-parse refs/remotes/origin/main)
 test "$(git rev-parse HEAD)" = "$SHA"
 test -z "$(git status --porcelain)"
-test "$(node -p 'require("./package.json").version')" = "0.1.0"
+test "$(node -p 'require("./package.json").version')" = "0.1.1"
 gh run list --repo LeenixP/ima-link --workflow ci.yml --branch main --event push --commit "$SHA"
-git tag v0.1.0 "$SHA"
-git push origin refs/tags/v0.1.0
+git tag v0.1.1 "$SHA"
+git push origin refs/tags/v0.1.1
 ```
 
 在 [发布工作流](https://github.com/LeenixP/ima-link/actions/workflows/publish.yml) 按标签和 SHA 观察四个作业。工作流串行发布，不取消正在运行的版本。标签必须是 `v` 加包内规范 SemVer。稳定版使用 `latest`，预发布版如 `v0.2.0-rc.1` 使用 `next`。npm 会规范化掉 `+build`，本项目拒绝这种版本。
@@ -149,14 +149,14 @@ npm 官方 OIDC 下限为 Node 22.14.0 和 npm 11.5.1。本流程选用 Node 24 
 在仓库根目录执行，按实际版本替换 `VERSION`。将完整性与验收日志的 `sha512-…` 比较，查看对应标签及 npm 来源证明。
 
 ```bash
-VERSION=0.1.0
+VERSION=0.1.1
 npm view "ima-link@$VERSION" version dist.integrity dist.tarball dist.attestations dist-tags --registry=https://registry.npmjs.org/ --json
 gh run list --repo LeenixP/ima-link --workflow publish.yml --event push --commit "$SHA"
 ```
 
 - **OIDC 失败或配置过期**。检查仓库可见性、所有绑定字段、直接发布权限、Environment 规则及 npm 版本。失效或填错时删除旧绑定并重建。确认远端仍无该版本后，才可从原运行重试失败作业。
 - **网络错误或超时**。发布脚本仅重查 registry，禁止盲目重发。若结果仍不明，等服务恢复再查询。已有版本且完整性相同时跳过上传，仍需通过标签和证明检查。完整性不同立即停止，调查来源，禁止覆盖、删包重用或移动标签。
-- **降级、标签错位、证明缺失或安装失败**。不要回退 `latest` 或 `next`。先判断是否已有更新发布，检查 npm 包页面、验签输出和运行 SHA。传播延迟或只读检查暂时失败可仅重跑失败作业。已发布内容有问题时保留证据，修复后以新补丁版（如 `0.1.1`）重新审查并发新标签。
+- **降级、标签错位、证明缺失或安装失败**。不要回退 `latest` 或 `next`。先判断是否已有更新发布，检查 npm 包页面、验签输出和运行 SHA。传播延迟或只读检查暂时失败可仅重跑失败作业。已发布内容有问题时保留证据，修复后以新补丁版（如 `0.1.2`）重新审查并发新标签。
 
 ## 核验依据
 

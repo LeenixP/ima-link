@@ -93,4 +93,4 @@ Restart the client and open `/mcp`. Discovery works without credentials. Once cr
 
 [GitHub](https://github.com/LeenixP/ima-link) · [Documentation](https://github.com/LeenixP/ima-link/blob/main/docs/README.md) · [Issues](https://github.com/LeenixP/ima-link/issues) · [Security](https://github.com/LeenixP/ima-link/blob/main/SECURITY.md)
 
-Independent third-party project with no affiliation to Tencent, Anthropic or OpenAI. See [package.json](https://github.com/LeenixP/ima-link/blob/main/package.json) for license status.
+Independent third-party project with no affiliation to Tencent, Anthropic or OpenAI. Licensed under the [MIT License](https://github.com/LeenixP/ima-link/blob/main/LICENSE).

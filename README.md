@@ -140,4 +140,4 @@ codex mcp add ima_link -- npx -y ima-link@latest
 
 [GitHub](https://github.com/LeenixP/ima-link) · [完整文档](https://github.com/LeenixP/ima-link/blob/main/docs/README.md) · [问题反馈](https://github.com/LeenixP/ima-link/issues) · [安全说明](https://github.com/LeenixP/ima-link/blob/main/SECURITY.md)
 
-ima-link 是独立第三方项目，与腾讯、Anthropic、OpenAI 无官方隶属关系。许可状态见 [package.json](https://github.com/LeenixP/ima-link/blob/main/package.json)。
+ima-link 是独立第三方项目，与腾讯、Anthropic、OpenAI 无官方隶属关系。项目采用 [MIT 许可证](https://github.com/LeenixP/ima-link/blob/main/LICENSE)。
