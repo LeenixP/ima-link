@@ -1,5 +1,6 @@
 import type { FileHandle } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import * as z from "zod";
 import { findPage, tool } from "./fields.js";
 import { openInput, temporary } from "./files.js";
@@ -7,7 +8,7 @@ import { type Api, Failure, type Fields } from "./http.js";
 import { remoteBytes } from "./network.js";
 import { listNotes, plaintext } from "./notes.js";
 import { preflight } from "./preflight.js";
-import { writes } from "./writes.js";
+import { readBlocks, writes } from "./writes.js";
 
 // The official note image limit is exclusive and applies before base64 encoding.
 const imageLimit = 3 * 1024 * 1024;
@@ -34,6 +35,10 @@ const block = z.discriminatedUnion("type", [
 const body = {
   content: markdown.optional().describe("含 ![说明](来源) 的 Markdown，与 blocks 二选一"),
   blocks: z.array(block).min(1).max(128).optional().describe("依次拼接文本和图片，段落换行写在 text 中"),
+  verify_images: z
+    .boolean()
+    .optional()
+    .describe("逐张核对格式 2 的新增图片结构，无法核验时停止。正文经结构核验后自动启用"),
 };
 type Block = z.output<typeof block>;
 type Body = { content?: string; blocks?: Block[] };
@@ -261,9 +266,12 @@ async function writeImage(
   content: string,
   target: string | undefined,
   folder: Pick<Input, "folder_id" | "folder_name">,
+  verifyImages: boolean,
 ): Promise<Fields> {
   const { folder_id, folder_name } = folder;
   const before = target ? await plaintext(api, target) : "";
+  const prior =
+    verifyImages && target ? await readBlocks(api, target, before) : { blocks: [], trailing: false };
   const body = { content, content_format: 1 };
   const receipt = target
     ? await api.post("append_doc", { ...body, note_id: target })
@@ -294,17 +302,40 @@ async function writeImage(
       );
       if (!found) return { status: "accepted_unverified", note_id, reason_code: "FOLDER_UNCONFIRMED" };
     }
-    // Plaintext may omit media entirely. Even a verbatim echo is not proof
-    // that the client rendered an embedded image.
+    if (verifyImages) {
+      const { blocks } = await readBlocks(api, note_id);
+      const added = blocks.at(-1);
+      if (isDeepStrictEqual(blocks, prior.blocks))
+        return { note_id, status: "accepted_unverified", reason_code: "NO_IMAGE_DELTA" };
+      const prefix = blocks.slice(0, -1);
+      const previous = prefix.at(-1);
+      // The new block may replace the editor's empty paragraph or follow it.
+      if (
+        prior.trailing &&
+        prefix.length === prior.blocks.length + 1 &&
+        previous?.type === "p" &&
+        previous.text === ""
+      )
+        prefix.pop();
+      if (
+        after !== before ||
+        added?.type !== "cursor-side" ||
+        !isDeepStrictEqual(prefix, prior.blocks) ||
+        prior.blocks.some(
+          (item) => item.type === "cursor-side" && (item.imageId === added.imageId || item.id === added.id),
+        )
+      )
+        return { note_id, status: "partial_success", reason_code: "IMAGE_STRUCTURE_CONFLICT" };
+    }
+    // A new cloud_image block proves insertion, not pixel identity or rendering.
     return {
       note_id,
       status: "accepted_unverified",
       reason_code: "IMAGE_RENDER_UNVERIFIED",
       reason:
-        folder_name && !folder_id
-          ? "已回读正文，请核对笔记本 ID 和图片渲染。"
-          : "已回读正文，纯文本无法验证图片渲染。",
-      readback: "plaintext",
+        (verifyImages ? "已核对新增图片结构。" : "已回读正文。") +
+        (folder_name && !folder_id ? "请核对笔记本 ID 和图片渲染。" : "请在客户端核对图片渲染。"),
+      readback: verifyImages ? "cloud_image" : "plaintext",
     };
   } catch (error) {
     const reason_code = error instanceof Failure ? error.code : "READ_FAILED";
@@ -321,9 +352,15 @@ const limitHelp = "单篇笔记超限，停止向本篇追加。请先核对已�
 
 function canContinue(type: Batch["type"], result: Fields) {
   if (result.status === "verified") return true;
-  if (result.status !== "accepted_unverified" || result.readback !== "plaintext") return false;
-  if (type === "image") return result.reason_code === "IMAGE_RENDER_UNVERIFIED";
-  return result.reason_code === "MARKDOWN_TRANSFORMED" || result.reason_code === "FOLDER_NAME_UNCONFIRMED";
+  if (result.status !== "accepted_unverified") return false;
+  if (type === "image")
+    return (
+      result.reason_code === "IMAGE_RENDER_UNVERIFIED" &&
+      (result.readback === "plaintext" || result.readback === "cloud_image")
+    );
+  if (result.reason_code === "FOLDER_NAME_UNCONFIRMED")
+    return result.readback === "plaintext" || result.readback === "json";
+  return result.readback === "plaintext" && result.reason_code === "MARKDOWN_TRANSFORMED";
 }
 
 async function write(api: Api, input: Input) {
@@ -331,6 +368,7 @@ async function write(api: Api, input: Input) {
   const planned = await prepare(api, input);
   const batches: Fields[] = [];
   let note_id = input.note_id;
+  let verifyImages = input.verify_images === true;
   const folder = { folder_id: input.folder_id, folder_name: input.folder_name };
   let completed = 0;
   const progress = () => ({
@@ -347,7 +385,8 @@ async function write(api: Api, input: Input) {
     let result: Fields;
     try {
       check(api);
-      if (type === "image") result = await writeImage(api, content, note_id, note_id ? {} : folder);
+      if (type === "image")
+        result = await writeImage(api, content, note_id, note_id ? {} : folder, verifyImages);
       else if (note_id) result = await writes.ima_append_note.run(api, { note_id, content });
       else result = await writes.ima_create_note.run(api, { ...folder, content });
     } catch (error) {
@@ -366,6 +405,7 @@ async function write(api: Api, input: Input) {
     }
     const { status, reason, reason_code, readback } = result;
     batches.push({ index, type, status, reason, reason_code, readback });
+    if (readback === "json") verifyImages = true;
     if (!note_id) note_id = targetId.safeParse(result.note_id).data;
     if (!note_id || !canContinue(type, result))
       return { ...progress(), status: completed ? "partial_success" : status, stopped_at: index, recovery };

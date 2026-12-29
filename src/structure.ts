@@ -4,6 +4,7 @@ import { redact } from "./config.js";
 import { checkEcho, limit, noteId, segment, string, tool } from "./fields.js";
 import { type Api, Failure, type Fields } from "./http.js";
 import { sanitize } from "./sanitize.js";
+import { readInlineImage } from "./image.js";
 
 export async function documentContent(api: Api, note_id: string, target_content_format: 0 | 2) {
   const data = await api.post("get_doc_content", { note_id, target_content_format });
@@ -58,7 +59,7 @@ export function contentPage(content: string, input: Page, digest = checkRevision
   };
 }
 
-async function structured(api: Api, note_id: string) {
+async function decoded(api: Api, note_id: string) {
   const content = await documentContent(api, note_id, 2);
   let root: unknown;
   try {
@@ -76,7 +77,10 @@ async function structured(api: Api, note_id: string) {
   } catch {
     throw new Failure("INVALID_NOTE_JSON", "格式 2 的 content 不是可安全解析的 JSON，可单独尝试纯文本。");
   }
-  return sanitize(root, api.cfg);
+  return root;
+}
+async function structured(api: Api, note_id: string) {
+  return sanitize(await decoded(api, note_id), api.cfg);
 }
 
 // Use the same representation for batch reads and controlled file exports.
@@ -123,9 +127,11 @@ const structureInput = z.strictObject({
   note_id: noteId,
   pointer,
   view: z
-    .enum(["json", "blocks", "text"])
+    .enum(["json", "blocks", "text", "image"])
     .default("json")
-    .describe("json 分段导出脱敏 JSON，blocks 浏览直接子项，text 读取字符串节点原文"),
+    .describe(
+      "json 分段导出脱敏 JSON，blocks 浏览子项，text 读取字符串，image 读取指定 cloud_image 图片节点",
+    ),
   ...segment,
   offset: segment.offset.describe("json 和 text 按码点，blocks 按子项编号。首次为 0"),
   block_limit: limit(50).describe("blocks 每页最多 50 个子项，默认 20"),
@@ -134,11 +140,17 @@ const structureInput = z.strictObject({
 
 async function structure(api: Api, input: z.output<typeof structureInput>) {
   const { note_id, pointer, view, offset, block_limit } = input;
-  const root = await structured(api, note_id);
+  if (view === "image" && !api.cfg.mediaRead) throw new Failure("REMOTE_DISABLED", "未授权读取媒体原件。");
+  const raw = await decoded(api, note_id);
+  const root = sanitize(raw, api.cfg);
   const json = JSON.stringify(root);
   const digest = checkRevision(json, input.revision);
   const node = select(root, pointer);
   const info = { note_id, pointer, target_content_format: 2, node_type: kind(node), revision: digest };
+  if (view === "image") {
+    if (offset !== 0) throw new Failure("OFFSET_RANGE", "图片不支持文本偏移。");
+    return { ...info, format: view, ...(await readInlineImage(api, select(raw, pointer), node)) };
+  }
   if (view === "blocks") {
     if (node === null || typeof node !== "object")
       throw new Failure("NOT_CONTAINER", "此路径没有子项，请切换到 json 或 text 读取。");
@@ -308,7 +320,7 @@ export const structureTools = {
     readBatch,
   ),
   ima_get_note_structure: tool(
-    "读取格式 2 的脱敏 JSON。按 pointer 浏览子项或提取文本。fragment 为真时须拼接全部 content 后再解析。",
+    "读取格式 2 的脱敏 JSON。按 pointer 浏览子项、提取文本或授权读取内嵌图片。fragment 为真时须拼接全部 content 后再解析。",
     structureInput,
     structure,
   ),

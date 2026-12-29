@@ -14,7 +14,16 @@ export function sanitize(value: unknown, cfg: Config): unknown {
     if (item && typeof item === "object") {
       const result: Record<string, unknown> = Object.create(null);
       for (const [key, val] of Object.entries(item)) {
-        if (hidden.test(key.replace(/[^A-Za-z]/g, ""))) continue;
+        const normalized = key.replace(/[^A-Za-z]/g, "");
+        if (
+          hidden.test(normalized) ||
+          /(?:token|authorization|credentials?|secretkey|signature)$/i.test(normalized)
+        )
+          continue;
+        if (key === "url" && (item as Record<string, unknown>).type === "cloud_image") {
+          result[key] = "[已隐藏]";
+          continue;
+        }
         result[redact(key, cfg)] = scrub(val, depth + 1);
       }
       return result;

@@ -1,8 +1,10 @@
+import { isDeepStrictEqual } from "node:util";
 import * as z from "zod";
-import { type Api, Failure, type Fields } from "./http.js";
-import { baseId, findPage, folderId, id, notebookId, noteId, tool } from "./fields.js";
+import { type Api, Failure, type Fields, invalid, record } from "./http.js";
+import { baseId, findPage, folderId, id, notebookId, noteId, records, string, tool } from "./fields.js";
 import { type Target, checkDestination, verifyMedia } from "./target.js";
 import { listNotes, plaintext } from "./notes.js";
+import { documentContent } from "./structure.js";
 
 const unicode = (s: string) => !/\p{Cs}/u.test(s);
 const receiptId = id.refine(unicode);
@@ -90,23 +92,138 @@ function matches(actual: string, markdown: string) {
   return observed.length > 0 && (observed === text || observed === plain);
 }
 
-// Only recognize whole, ordered renderings of simple tables and fenced code.
-// Keep code literal. A partial match or arbitrary Markdown is never evidence.
-function renderedMarkdown(markdown: string, actual: string) {
+const headings = ["h1", "h2", "h3", "h4", "h5", "h6"] as const;
+type TextBlock =
+  | { type: "p" | (typeof headings)[number]; text: string }
+  | { type: "table"; rows: string[][] }
+  | { type: "code_block"; lang: string; lines: string[] };
+type CloudBlock =
+  TextBlock | { type: "cursor-side"; id: string; imageId: string; mediaType: number; isAttachment: boolean };
+
+// Project only the observed block grammar. Never carry media URLs into evidence.
+function children(block: Fields, type: string) {
+  if (block.type !== type || "text" in block) invalid();
+  return records(block.children);
+}
+function leaf(node: Fields | undefined) {
+  if (!node || "children" in node || "type" in node) invalid();
+  return string(node.text);
+}
+function emptyImageField(value: unknown) {
+  // Live cloud_image blocks can contain an empty text node instead of [].
+  if (!Array.isArray(value)) return false;
+  return value.length === 0 || (value.length === 1 && leaf(record(value[0])) === "");
+}
+function line(block: Fields, type: string) {
+  const parts = children(block, type);
+  if (parts.length !== 1) invalid();
+  return leaf(parts[0]);
+}
+function blockId(value: unknown) {
+  if (typeof value === "number" && Number.isSafeInteger(value)) return String(value);
+  if (typeof value !== "string" || !value.trim()) invalid();
+  return value;
+}
+function cloudBlock(block: Fields, index: number): CloudBlock {
+  const { type } = block;
+  switch (type) {
+    case "p":
+      if (Array.isArray(block.children) && !block.children.length && !("text" in block))
+        return { type, text: "" };
+      return { type, text: line(block, type) };
+    case "h1":
+    case "h2":
+    case "h3":
+    case "h4":
+    case "h5":
+    case "h6":
+      if (type === "h1" && index === 0 && block.meta !== true) invalid();
+      return { type, text: line(block, type) };
+    case "table": {
+      const rows = children(block, type).map((row) =>
+        children(row, "tr").map((cell) => {
+          const parts = children(cell, "td");
+          if (parts.length !== 1 || !parts[0]) invalid();
+          return line(parts[0], "p");
+        }),
+      );
+      return { type, rows };
+    }
+    case "code_block":
+      return {
+        type,
+        lang: block.lang === undefined ? "" : string(block.lang),
+        lines: children(block, type).map((item) => line(item, "code_line")),
+      };
+    case "cursor-side": {
+      const parts = children(block, type);
+      const image = parts[1];
+      if (parts.length !== 3 || !image || leaf(parts[0]) !== "" || leaf(parts[2]) !== "") invalid();
+      const { mediaType, isAttachment } = image;
+      if (
+        !emptyImageField(children(image, "cloud_image")) ||
+        !emptyImageField(image.caption) ||
+        !string(image.url).trim() ||
+        mediaType !== 9 ||
+        !Number.isSafeInteger(mediaType) ||
+        typeof isAttachment !== "boolean"
+      )
+        invalid();
+      return { type, id: blockId(block.id), imageId: blockId(image.id), mediaType, isAttachment };
+    }
+    default:
+      invalid();
+  }
+}
+
+export async function readBlocks(api: Api, note_id: string, expectedPlain?: string) {
+  const raw = await documentContent(api, note_id, 2);
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    throw new Failure("INVALID_NOTE_JSON", "格式 2 的正文无法解析。");
+  }
+  // The editor can add one empty paragraph after the submitted content.
+  const blocks = records(value).map(cloudBlock);
+  const end = blocks.at(-1);
+  const trailing = end?.type === "p" && end.text === "";
+  if (trailing) blocks.pop();
+  if (expectedPlain !== undefined && joined(blocks).trimEnd() !== normalize(expectedPlain).trimEnd())
+    throw new Failure("CONTENT_CONFLICT", "纯文本和结构化回读不一致。");
+  return { blocks, trailing };
+}
+
+function joined(blocks: CloudBlock[]) {
+  return blocks
+    .map((block) => {
+      if (block.type === "table") return block.rows.map((row) => row.join("")).join("");
+      if (block.type === "code_block") return block.lines.join("");
+      if (block.type === "cursor-side") return "";
+      return block.text;
+    })
+    .join("");
+}
+
+// A separator-free rendering is ambiguous. Use it only to decide whether to
+// request format 2, never to verify content or advance a dependent batch.
+function renderedMarkdown(markdown: string) {
   const lines = normalize(markdown).split("\n");
   const rendered: string[] = [];
-  let fence = "";
+  const blocks: TextBlock[] = [];
   let transformed = false;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i] ?? "";
-    if (fence) {
-      if (line.trimEnd() === fence) fence = "";
-      else rendered.push(line);
-      continue;
-    }
-    const marker = /^(`{3,}|~{3,})[\w+-]*[ \t]*$/.exec(line)?.[1];
+    const marker = /^(`{3,}|~{3,})([\w+-]*)[ \t]*$/.exec(line);
     if (marker) {
-      fence = marker;
+      const code: string[] = [];
+      while (++i < lines.length && lines[i]?.trimEnd() !== marker[1]) {
+        const literal = lines[i] ?? "";
+        code.push(literal);
+        rendered.push(literal);
+      }
+      if (i === lines.length) return;
+      blocks.push({ type: "code_block", lang: marker[2] ?? "", lines: code });
       transformed = true;
       continue;
     }
@@ -114,54 +231,82 @@ function renderedMarkdown(markdown: string, actual: string) {
     if (line.trim().startsWith("|") && separator && /^\|(?:[ \t]*:?-{3,}:?[ \t]*\|){2,}$/.test(separator)) {
       const columns = separator.split("|").length - 2;
       const delimiter = i + 1;
+      const rows: string[][] = [];
       // Require the same number of cells in every row, without escaped pipes.
       for (; i < lines.length; i++) {
         if (i === delimiter) continue;
         const row = lines[i]?.trim();
         if (!row?.startsWith("|")) break;
         const cells = row.slice(1, -1).split("|");
-        if (!row.endsWith("|") || row.includes("\\|") || cells.length !== columns) return false;
-        rendered.push(cells.map((cell) => cell.trim()).join(" "));
+        if (!row.endsWith("|") || row.includes("\\|") || cells.length !== columns) return;
+        const values = cells.map((cell) => cell.trim());
+        rows.push(values);
+        rendered.push(values.join(" "));
       }
+      blocks.push({ type: "table", rows });
       i--;
       transformed = true;
       continue;
     }
-    rendered.push(line.replace(/^#{1,6}[ \t]+/, ""));
+    const heading = /^(#{1,6})[ \t]+/.exec(line);
+    const text = heading ? line.slice(heading[0].length) : line;
+    rendered.push(text);
+    const type = heading?.[1] ? headings[heading[1].length - 1] : "p";
+    if (line.trim()) blocks.push({ type: type ?? "p", text: text.trimEnd() });
   }
-  const plain = (text: string) =>
-    text
-      .trim()
-      .replace(/\n{2,}/g, "\n")
-      .replaceAll("\t", " ");
-  return transformed && !fence && plain(rendered.join("\n")) === plain(normalize(actual));
+  return { blocks, spaced: transformed ? rendered.join("\n") : undefined };
 }
 
-function textEvidence(actual: string, markdown: string, append: boolean, byName = false) {
+async function textEvidence(
+  api: Api,
+  note_id: string,
+  actual: string,
+  markdown: string,
+  before?: string,
+  byName = false,
+) {
+  const append = before !== undefined;
   if (!actual.trim())
     return append
       ? uncertain("回读未见新增正文", "NO_APPEND_DELTA")
       : uncertain("回读正文为空", "EMPTY_READBACK");
+  let readback = "plaintext";
   if (!matches(actual, markdown)) {
-    if (!renderedMarkdown(markdown, actual))
-      return uncertain(
-        append ? "无法证实新增段落" : "纯文本与提交的 Markdown 无法完全比对",
-        "CONTENT_MISMATCH",
-      );
-    return {
-      ...uncertain(
-        byName ? "格式已转换，需核对内容和笔记本 ID" : "格式已转换，需核对内容",
-        "MARKDOWN_TRANSFORMED",
-      ),
-      readback: "plaintext",
-    };
+    const view = renderedMarkdown(markdown);
+    const mismatch = uncertain(
+      append ? "无法证实新增段落" : "纯文本与提交的 Markdown 无法完全比对",
+      "CONTENT_MISMATCH",
+    );
+    if (!view) return mismatch;
+    const plain = (s: string) =>
+      normalize(s)
+        .trim()
+        .replace(/\n{2,}/g, "\n")
+        .replaceAll("\t", " ");
+    if (joined(view.blocks).trimEnd() !== normalize(actual).trimEnd()) {
+      if (!view.spaced || plain(view.spaced) !== plain(actual)) return mismatch;
+      return {
+        ...uncertain(
+          byName ? "格式已转换，需核对内容和笔记本 ID" : "格式已转换，需核对内容",
+          "MARKDOWN_TRANSFORMED",
+        ),
+        readback: "plaintext",
+      };
+    }
+    const { blocks } = await readBlocks(api, note_id);
+    const start = blocks.length - view.blocks.length;
+    if (start < 0 || !isDeepStrictEqual(blocks.slice(start), view.blocks)) return mismatch;
+    if (!append && start !== 0) return mismatch;
+    if (append && joined(blocks.slice(0, start)) !== before)
+      return partial("原有正文与结构化回读不一致", "CONTENT_CONFLICT");
+    readback = "json";
   }
   if (byName)
     return {
       ...uncertain("按名称创建，需核对目标笔记本 ID", "FOLDER_NAME_UNCONFIRMED"),
-      readback: "plaintext",
+      readback,
     };
-  return verified;
+  return readback === "json" ? { ...verified, readback } : verified;
 }
 
 async function create(api: Api, input: { content: string; folder_id?: string; folder_name?: string }) {
@@ -186,7 +331,7 @@ async function create(api: Api, input: { content: string; folder_id?: string; fo
         if (conflict) return partial("笔记本位置冲突");
         if (!found) return uncertain("目标笔记本中未查到新笔记", "FOLDER_UNCONFIRMED");
       }
-      return textEvidence(after, input.content, false, !!folder_name && !folder_id);
+      return textEvidence(api, note_id, after, input.content, undefined, !!folder_name && !folder_id);
     },
   );
 }
@@ -196,7 +341,7 @@ async function append(api: Api, { note_id, content }: { note_id: string; content
   return submit(api, "append_doc", { note_id, content, content_format: 1 }, { note_id }, async () => {
     const after = normalize(await plaintext(api, note_id));
     if (!after.startsWith(before)) return partial("原有正文发生变化", "CONTENT_CONFLICT");
-    return textEvidence(after.slice(before.length), content, true);
+    return textEvidence(api, note_id, after.slice(before.length), content, before);
   });
 }
 

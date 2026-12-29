@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import * as z from "zod";
 import { redact } from "./config.js";
 import { mediaId, noteId, segment, tool } from "./fields.js";
-import { openInput, saveOutput, temporary } from "./files.js";
+import { openInput, saveOutput } from "./files.js";
 import { formatFor } from "./formats.js";
 import { type Api, Failure, type Fields, record } from "./http.js";
 import { mediaInfo } from "./knowledge.js";
@@ -12,8 +12,7 @@ import { contentPage, noteBody, revision } from "./structure.js";
 import { sanitize } from "./sanitize.js";
 import { readNote } from "./notes.js";
 
-export const imageBlock = Symbol("MCP image");
-export type WithImage = { [imageBlock]?: { type: "image"; mimeType: string; data: string } };
+import { imageResult, type WithImage } from "./image.js";
 function access(data: Fields) {
   if (!data.url_info) throw new Failure("NO_ORIGINAL", "媒体未提供原件地址，请在 ima 客户端核对。");
   const info = record(data.url_info);
@@ -63,18 +62,11 @@ async function read(api: Api, input: z.output<typeof readSchema>): Promise<Field
       const mime = contentType.split(";")[0]?.toLowerCase().trim();
       if (type === 9) {
         const buf = await bytes(response, 5 * 1024 * 1024);
-        const name = buf[0] === 137 ? "image.png" : buf[0] === 255 ? "image.jpg" : "image.webp";
-        const checked = await temporary(async (file) => {
-          await file.writeFile(buf);
-          return preflight(file, name, api.signal);
-        });
         return {
           media_id,
           media_type: type,
           source,
-          mime: checked.mime,
-          size: buf.length,
-          [imageBlock]: { type: "image", mimeType: checked.mime, data: buf.toString("base64") },
+          ...(await imageResult(api, buf)),
         };
       }
       if (type === 5 && mime !== "text/csv" && !/\.csv$/i.test(String(data.file_name ?? url.pathname)))

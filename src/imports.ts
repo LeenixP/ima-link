@@ -1,12 +1,14 @@
 import { basename } from "node:path";
 import * as z from "zod";
-import { baseId, checkEcho, folderId, id, tool } from "./fields.js";
+import { baseId, checkEcho, findPage, folderId, id, tool } from "./fields.js";
 import { fileName, temporary } from "./files.js";
 import { formatFor, formats } from "./formats.js";
 import { type Api, Failure, type Fields, record } from "./http.js";
 import { publicArticle, publicSource, remote, transfer } from "./network.js";
 import { checkDestination, type Target, verifyMedia } from "./target.js";
 import { uploadHandle } from "./upload.js";
+import { verifyPrivate } from "./manage.js";
+import { directory } from "./knowledge.js";
 
 const targetFields = { knowledge_base_id: baseId, folder_id: folderId.optional() };
 const recovery = "请在目标目录按来源和媒体 ID 核对，勿自动重试。";
@@ -158,6 +160,94 @@ async function importUrls(api: Api, { urls, ...target }: Target & { urls: string
   return { ...target, results, cancelled: api.signal.aborted };
 }
 
+// The legacy web_info call can return 220001. Never switch write strategies
+// after submitting it. The managed route only renames a demonstrably new ID.
+async function namedPage(
+  api: Api,
+  target: Target,
+  path: string[],
+  url: string,
+  title: string,
+  media_type: number,
+) {
+  if (!api.cfg.manage)
+    throw new Failure(
+      "MANAGEMENT_DISABLED",
+      "指定网页标题需要管理扩展，保留原名可直接使用 ima_import_urls。",
+    );
+  const { knowledge_base_id, folder_id } = target;
+  const { name } = await verifyPrivate(api, knowledge_base_id);
+  const parent = folder_id ?? knowledge_base_id;
+  async function snapshot() {
+    const ids = new Set<string>();
+    const titles = new Set<string>();
+    await findPage(
+      (cursor) => directory(api, { ...target, cursor, limit: 50 }),
+      (page) => {
+        if (JSON.stringify(page.current_path?.map((x) => x.folder_id)) !== JSON.stringify(path))
+          throw new Failure("IDENTITY_CONFLICT", "目标路径变化。");
+        for (const row of page.knowledge_list) {
+          const key = row.kind === "media" ? row.media_id : row.folder_id;
+          if (row.parent_folder_id !== parent || ids.has(key))
+            throw new Failure("IDENTITY_CONFLICT", "无法核实完整目录。");
+          ids.add(key);
+          titles.add((row.kind === "media" ? row.title : row.name).normalize().toLowerCase());
+        }
+        return false;
+      },
+    );
+    return { ids, titles };
+  }
+  const before = await snapshot();
+  const proposed = title.normalize().toLowerCase();
+  if (before.titles.has(proposed)) throw new Failure("DUPLICATE_NAME", "当前目录已存在目标名称，未导入。");
+  const known = { ...target, media_type, recovery };
+  const response = await api.post("import_urls", { ...target, urls: [url] });
+  let media_id: string;
+  try {
+    const map = record(response.results);
+    if (!Object.hasOwn(map, url)) return { ...known, status: "unknown" };
+    const row = record(map[url]);
+    if (row.url !== undefined && row.url !== url) return { ...known, status: "unknown" };
+    if (typeof row.ret_code !== "number" || !Number.isSafeInteger(row.ret_code))
+      return { ...known, status: "unknown" };
+    if (row.ret_code !== 0)
+      return { ...known, status: row.media_id ? "unknown" : "failed", ret_code: row.ret_code };
+    const proof = await receipt(api, target, path, row, media_type);
+    if (proof.status !== "verified" || typeof proof.media_id !== "string") return { ...known, ...proof };
+    media_id = proof.media_id;
+  } catch {
+    return { ...known, status: "unknown" };
+  }
+  try {
+    const current = await snapshot();
+    if (
+      before.ids.has(media_id) ||
+      !current.ids.has(media_id) ||
+      current.titles.has(proposed) ||
+      (await verifyPrivate(api, knowledge_base_id)).name !== name
+    )
+      return { ...known, media_id, status: "partial_success", reason_code: "RENAME_NOT_SAFE" };
+    const ack = await api.post("rename_knowledge", {
+      knowledge_base_id,
+      kb_name: name,
+      media_id,
+      name: title,
+    });
+    checkEcho(ack.media_id, media_id);
+    checkEcho(ack.knowledge_base_id, knowledge_base_id);
+    const proof = await verifyMedia(api, target, media_id, media_type, title, undefined, path);
+    return { ...known, media_id, ...proof, recovery: proof.status === "verified" ? undefined : recovery };
+  } catch (error) {
+    return {
+      ...known,
+      media_id,
+      status: "partial_success",
+      stage: "rename",
+      reason_code: error instanceof Failure ? error.code : "READ_FAILED",
+    };
+  }
+}
 export const imports = {
   ima_import_urls: tool(
     "导入 1 至 10 个公开 HTTPS 网页、微信文章或文件链接。逐项按零起始索引返回状态，文件按上传流程查重。",
@@ -173,14 +263,26 @@ export const imports = {
     true,
   ),
   ima_link_content: tool(
-    "按官方 add_knowledge 关联已知 AI 会话 ID 或指定标题的网页、微信文章。会话关联仍待实测。",
+    "关联已有 AI 会话，或在个人库导入网页后为新增条目改名。会话关联未实测，网页默认需要管理扩展。",
     z.strictObject({
       ...targetFields,
       kind: z.enum(["session", "web"]).describe("会话 session 或网页 web"),
       content_id: id.describe("已有会话 ID 或公开 HTTPS 网页地址"),
       title: z.string().trim().min(1).max(512).describe("知识库中的显示标题"),
+      web_strategy: z
+        .enum(["import_and_rename", "direct"])
+        .optional()
+        .describe("网页默认导入后改名，direct 为实测曾被拒绝的旧 web_info 请求，不会自动切换"),
     }),
-    async (api, { kind, content_id, title, ...target }) => {
+    async (api, { kind, content_id, title, web_strategy, ...target }) => {
+      if (kind === "session" && web_strategy) throw new Failure("INVALID_INPUT", "会话不接受网页策略。");
+      if (
+        kind === "web" &&
+        web_strategy !== "direct" &&
+        (!api.cfg.manage || (!api.cfg.enabled?.has("ima_rename_knowledge") && api.cfg.enabled !== undefined))
+      )
+        throw new Failure("MANAGEMENT_DISABLED", "自定义网页标题需要显式开放改名能力。");
+      if (/[\p{Cc}\p{Cs}]/u.test(title)) throw new Failure("INVALID_INPUT", "标题包含非法字符。");
       const path = await checkDestination(api, target);
       const media_type =
         kind === "session"
@@ -193,6 +295,8 @@ export const imports = {
                 return assertPage(url);
               });
       try {
+        if (kind === "web" && web_strategy !== "direct")
+          return await namedPage(api, target, path, content_id, title, media_type);
         const data = await api.post("add_knowledge", {
           ...target,
           title,
@@ -202,7 +306,11 @@ export const imports = {
         return { ...target, media_type, ...(await receipt(api, target, path, data, media_type, title)) };
       } catch (error) {
         if (error instanceof Failure)
-          throw new Failure(error.code, error.message, { ...target, ...problem(error, true) });
+          throw new Failure(error.code, error.message, {
+            ...error.details,
+            ...target,
+            ...problem(error, true),
+          });
         throw error;
       }
     },

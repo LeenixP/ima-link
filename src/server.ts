@@ -1,18 +1,32 @@
 import { readFileSync } from "node:fs";
 import { McpServer, type ServerContext } from "@modelcontextprotocol/server";
 import { type Config, redact } from "./config.js";
-import { Api, Failure, type Fields, type Transport, skillVersion, endpoints } from "./http.js";
+import {
+  Api,
+  Failure,
+  type Fields,
+  type Transport,
+  skillVersion,
+  endpoints,
+  extensionReads,
+  extensionWrites,
+} from "./http.js";
 import { notes } from "./notes.js";
 import { addable, knowledge } from "./knowledge.js";
 import { writes } from "./writes.js";
 import * as z from "zod";
 import { baseId, findPage, tool } from "./fields.js";
 import { formats } from "./formats.js";
-import { downloads, imageBlock, type WithImage } from "./download.js";
+import { downloads } from "./download.js";
+import { imageBlock, type WithImage } from "./image.js";
 import { upload } from "./upload.js";
 import { imports } from "./imports.js";
 import { rich } from "./rich.js";
 import { retrieval } from "./retrieval.js";
+import { management } from "./manage.js";
+import { tags } from "./tags.js";
+import { organize } from "./organize.js";
+import { library } from "./library.js";
 
 export const version: string = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf8"),
@@ -28,10 +42,24 @@ export function capabilities(cfg: Config): Fields {
     mediaRead: cfg.mediaRead,
     remote: cfg.remote,
     skill_version: skillVersion,
-    endpoints: Object.keys(endpoints),
+    endpoints: Object.keys(endpoints).filter(
+      (name) => !Object.hasOwn(extensionReads, name) && !Object.hasOwn(extensionWrites, name),
+    ),
+    managementEnabled: cfg.managementEnabled,
+    privateBaseOnly: cfg.privateOnly,
+    managementWrites: cfg.manage,
+    privateBaseCreation: cfg.manage && cfg.createBase,
+    extensionEndpoints: cfg.managementEnabled
+      ? [
+          ...Object.keys(extensionReads),
+          ...(cfg.manage
+            ? Object.keys(extensionWrites).filter((k) => k !== "create_knowledge_base" || cfg.createBase)
+            : []),
+        ]
+      : [],
     tools: Object.keys(tools).filter((name) => visible(name as ToolName, cfg)),
-    experimental: ["AI 会话关联", "手机速记字面证据定位"],
-    unavailable: ["独立逐字稿与纪要接口", "删除或移动资料", "标签与成员管理", "视频解析写入"],
+    experimental: ["AI 会话关联", "手机速记字面证据定位", "个人库、目录与标签管理扩展"],
+    unavailable: ["独立逐字稿与纪要接口", "删除或跨库移动资料", "成员管理", "视频解析写入"],
   };
 }
 
@@ -92,12 +120,19 @@ export const tools = {
   ...imports,
   ...rich,
   ...retrieval,
+  ...management,
+  ...tags,
+  ...organize,
+  ...library,
 };
 type ToolName = keyof typeof tools;
 
 function visible(name: ToolName, cfg: Config) {
   if (cfg.enabled && !cfg.enabled.has(name)) return false;
   if (tools[name].write && !cfg.writable) return false;
+  if (name in management) return cfg.manage && (name !== "ima_create_knowledge_base" || cfg.createBase);
+  if (name in tags || name in library || name in organize)
+    return tools[name].write ? cfg.manage : cfg.managementEnabled;
   if (["ima_validate_file", "ima_upload_files", "ima_import_directory"].includes(name))
     return !!cfg.uploadRoot;
   if (["ima_download_files", "ima_export_notes"].includes(name)) return !!cfg.downloadRoot;
@@ -121,6 +156,10 @@ export function service(cfg: Config, transport: Transport = {}) {
       if (!Object.hasOwn(tools, name)) throw new Failure("UNKNOWN_TOOL", "工具不存在。");
       if (cfg.enabled && !cfg.enabled.has(name)) throw new Failure("TOOL_DISABLED", "启动时未授权此工具。");
       const long =
+        name in management ||
+        name in tags ||
+        name in organize ||
+        name in library ||
         name in downloads ||
         name in upload ||
         name in imports ||
@@ -185,7 +224,8 @@ export function createServer(cfg: Config) {
         inputSchema: schema,
         annotations: {
           readOnlyHint: !write,
-          destructiveHint: false,
+          destructiveHint:
+            name in organize || name === "ima_manage_tags" || name === "ima_update_base_description",
           idempotentHint: !write,
           openWorldHint: true,
         },

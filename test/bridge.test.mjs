@@ -32,7 +32,10 @@ test("默认权限、运行时发现、限定工具与空白凭证", async () =>
   const cfg = config({});
   const caps = capabilities(cfg);
   assert.equal(caps.tools.length, 21);
-  assert.equal(Object.keys(tools).length, 34);
+  assert.equal(Object.keys(tools).length, 43);
+  const legacy = capabilities(config({ ...env, IMA_UPLOAD_ROOT: "input", IMA_DOWNLOAD_ROOT: "output" }));
+  assert.equal(legacy.tools.length, 34);
+  assert.deepEqual(legacy.extensionEndpoints, []);
   assert.equal(caps.endpoints.length, 17);
   assert.ok(caps.tools.every((name) => !tools[name].write));
   const { run, error, calls } = setup(() => ok({}), {
