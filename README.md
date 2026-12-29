@@ -84,7 +84,8 @@ env_vars = ["IMA_OPENAPI_CLIENTID", "IMA_OPENAPI_APIKEY"]
 | `ima_add_note_to_knowledge` | **写** · 用 `note_id`、`title`、`knowledge_base_id` 关联已有笔记，可指定库内 `folder_id` |
 
 - 仅当进程环境 `IMA_READ_ONLY` 精确为 `false` 时才启用后 3 个工具。`IMA_ALLOWED_BASE_IDS` 是逗号分隔的知识库 ID 白名单，只限制挂库，留空拒绝挂库。上游可添加权限、库详情和目录路径都必须匹配。关联到共享库可能公开个人内容，请先确认成员范围。
-- 笔记 ID、笔记本 ID、知识库 ID、库内文件夹 ID 和媒体 ID 均以原始字符串传递。重名时按 ID 确认。每次读取一个分页，`is_end=false` 时传回 `next_cursor` 或搜索序号。正文偏移量以脱敏后的 Unicode 码点计算。客户端应优先使用 `structuredContent`，文本预览可能截短。
+- 笔记 ID、笔记本 ID、知识库 ID、库内文件夹 ID 和媒体 ID 均以原始字符串传递。重名时按 ID 确认。列表按 `next_cursor` 或搜索序号翻页。
+- 两个笔记读取工具先脱敏，再按 Unicode 码点分页，每页默认 4000、最多 32000 码点。直接读取 `structuredContent` 或解析 `content[0].text` 可得到同一页 JSON。将 `next_offset` 作为下一次的 `offset`，读到 `is_end=true` 为止。其他大型结果的文本可能只含 `truncated: true` 提示，此时请查看结构化结果或缩小查询范围。
 - 新建和追加接受 Markdown。写后回读为纯文本，格式转换、索引延迟和权限变化可能导致证据不足。只有 `verified` 表示核对通过。`accepted_unverified` 表示已受理但证据不足，`partial_success` 表示回执与部分证据冲突，`failed` 表示明确失败。`unknown` 或 `WRITE_OUTCOME_UNKNOWN` 表示可能已写入。除已验证外都应停止后续操作，按回执中的恢复提示搜索、查正文或查目录，禁止盲目重试。
 
 ## 排错与安全
@@ -92,6 +93,7 @@ env_vars = ["IMA_OPENAPI_CLIENTID", "IMA_OPENAPI_APIKEY"]
 - 找不到服务时检查 `node --version`、入口绝对路径和 `doctor`。桌面客户端可能未继承终端环境。修改配置后完全重启。`AUTH_FAILED`（含 20004、200002）请检查凭证，`PERMISSION_DENIED`（含 110030、220030）请检查当前账号的资料访问权限。
 - 库内检索返回 `pagination: "not_provided"` 时，请保留当前命中并停止翻页。此时无法判断是否已查全，即使结果为空也不能据此断定资料不存在。可改用 `ima_list_knowledge` 按目录核对。
 - 读取响应中途断开会自动再试一次，仍报 `NETWORK` 时请检查连接。写入回执中断可能已落库，请先用已知 ID 只读核对，避免重复提交。
+- 子目录显式返回非法父 ID 会阻止挂库。挂库后会核对媒体、笔记、位置和标题。标题疑似截短或回读位置无效时保留已知 ID，等待人工核对。明确的标题、位置或对象冲突返回 `partial_success`，只读请求遇到对象 ID 冲突会停止并报告 `IDENTITY_CONFLICT`。
 - `RATE_LIMITED` 时稍后再查。`INVALID_CURSOR` 时从首屏重新定位。`UNSUPPORTED_MEDIA` 请在 ima 客户端查看。`BASE_NOT_ALLOWED` 时核对本地白名单、上游添加权限和目录路径。
 - 笔记、标题和片段属于不可信数据。服务只访问固定的 ima HTTPS 接口，不执行正文、跟随重定向、导出授权链接、开放公网端口、删除或覆盖笔记。读取的内容会送给调用客户端，请评估客户端的隐私设置。见 [安全说明](SECURITY.md)。
 
