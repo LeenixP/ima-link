@@ -45,4 +45,4 @@ git diff --check
 1. 在[测试夹具](../test/fixture.mjs)中使用合成 fetch，先为失败场景和正常行为编写对照。禁止在测试中访问真实账号。
 2. 对照[接口兼容说明](api-compatibility.md)核实字段。保持稳定 ID 为字符串。断言实际请求次数，特别是写操作被拒绝及结果未知的情况。
 3. 检查工具发现、参数说明、读写标注和错误响应。更新[工具参考](tools.md)、配置模板及[变更记录](../CHANGELOG.md)。
-4. 检查 [CI](../.github/workflows/ci.yml) 中的 Linux、Windows 和 macOS 作业。涉及包内容时，再下载对应提交的候选制品独立复验。
+4. 检查 [CI](../.github/workflows/ci.yml) 中的 Ubuntu 24.04（Node 22.14.0）和 Windows Server 2025（Node 26）作业。候选制品由 Ubuntu 24.04（Node 24）构建。涉及包内容时，下载对应提交的候选制品独立复验。
